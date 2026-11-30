@@ -37,10 +37,13 @@ jobs:
               if any(char in value for char in ("\u2013", "\u2014")):
                   raise SystemExit(f"Forbidden dash in {path}")
           PY
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ""
       - name: Install Android SDK
         run: sdkmanager 'platforms;android-37.1' 'build-tools;37.0.0'
       - name: Run tests and verify optimized APK
-        run: ./gradlew :apps:tv:testDebugUnitTest :apps:tv:lintRelease :apps:tv:assembleRelease --continue
+        run: ./gradlew :apps:tv:testDebugUnitTest :apps:tv:lintRelease :apps:tv:assembleRelease --continue --max-workers=1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
