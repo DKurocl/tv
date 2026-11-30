@@ -1,0 +1,98 @@
+package ua.olex.tv
+
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import java.text.Normalizer
+import java.util.Locale
+
+enum class Section { Movies, Shows, Anime }
+data class Source(val id:String,val label:String,val section:Section?)
+data class Entry(val id:String,val source:String,val path:String,val title:String,val section:Section,
+    val year:Int?,val season:Int?,val episode:Int?,val last:Int?=episode) {
+    val series:String get()=section.name+"/"+Normalizer.normalize(title,Normalizer.Form.NFKC)
+        .lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()+"/"+(year ?: "")
+    val caption:String get()=episode?.let { "S${season.toString().padStart(2,'0')} · E${it.toString().padStart(2,'0')}"+if(last!=it) "-$last" else "" } ?: year?.toString().orEmpty()
+}
+data class Bookmark(val position:Long,val duration:Long,val watched:Boolean,val updated:Long) {
+    val resume get()=if(watched) 0L else position.coerceIn(0,duration.coerceAtLeast(0))
+}
+data class Languages(val audio:String?=null,val text:String?=null,val off:Boolean=false)
+data class Library(val items:List<Entry> = emptyList(),val sources:List<Source> = emptyList(),val marks:Map<String,Bookmark> = emptyMap()) {
+    val resume get()=items.filter { marks[it.id]?.let { m -> !m.watched && m.position>0 }==true }.sortedByDescending { marks[it.id]?.updated }
+}
+object Names {
+    private val episode=Regex("""(?i)(?<![a-z0-9])(?:s(\d{1,3})[ ._-]*e(\d{1,4})(?:[ ._-]*e(\d{1,4})|-(\d{1,4}))?|(\d{1,2})x(\d{1,3}))(?!\d)""")
+    private val absolute=Regex("""(?i)(?:\s+-\s+|\b(?:episode|ep)\s*|^)(\d{1,3})(?:v\d+)?(?=\s|$|[.\[(])""")
+    private val seasonDir=Regex("""(?i)^(?:season|s)[ ._-]*(\d{1,3})$""")
+    private val release=Regex("""(?i)(?:^|[ ._\[(-])(?:2160[pi]|1080[pi]|720[pi]|480[pi]|blu[ .-]?ray|web[ .-]?(?:dl|rip)|x26[45]|hevc|av1|remux)\b""")
+    private val year=Regex("""[ .\[(]+((?:19|20)\d{2})[ )\]]*$""")
+    private val group=Regex("""^\s*\[[^]]+]\s*""")
+    fun video(name:String)=name.substringAfterLast('.',"").lowercase(Locale.ROOT) in setOf("mp4","mkv","m4v","webm","mov","ts","m2ts","avi")
+    fun parse(id:String,source:Source,path:String):Entry {
+        val dirs=path.split('/').dropLast(1)
+        val stem=path.substringAfterLast('/').substringBeforeLast('.')
+        val plain=stem.replaceFirst(group,"").replace('_',' ')
+        val tag=episode.find(plain)
+        val seasonIndex=dirs.indexOfLast { seasonDir.matches(it) }
+        val anime=source.section==Section.Anime || dirs.any { it.equals("Anime",true) } || group.containsMatchIn(stem) && absolute.containsMatchIn(plain)
+        val number=if(tag==null && (anime || seasonIndex>=0 || source.section==Section.Shows)) absolute.find(plain) else null
+        val fallback=(if(seasonIndex>0) dirs[seasonIndex-1] else dirs.lastOrNull { !seasonDir.matches(it) }) ?: source.label
+        fun digit(i:Int)=tag?.groupValues?.get(i)?.toIntOrNull()
+        val first=digit(2) ?: digit(6) ?: number?.groupValues?.get(1)?.toIntOrNull()
+        val season=digit(1) ?: digit(5) ?: if(first!=null) dirs.getOrNull(seasonIndex)?.let { seasonDir.matchEntire(it)?.groupValues?.get(1)?.toInt() } ?: 1 else null
+        val cut=listOfNotNull(tag?.range?.first,number?.range?.first,release.find(plain)?.range?.first).minOrNull() ?: plain.length
+        val prefix=plain.take(cut).trim(' ','.','-','[').ifBlank { fallback }
+        val date=year.find(prefix)
+        val title=(date?.let { prefix.take(it.range.first) } ?: prefix).replace('.',' ').trim(' ','-','(').replace(Regex("\\s+")," ").ifBlank { stem }
+        return Entry(id,source.id,path,title,source.section ?: if(anime) Section.Anime else if(first!=null) Section.Shows else Section.Movies,
+            date?.groupValues?.get(1)?.toInt(),season,first,listOfNotNull(digit(3),digit(4),first).maxOrNull())
+    }
+}
+fun next(current:Entry,items:List<Entry>):Entry? {
+    val last=current.last ?: return null
+    return items.filter { it.series==current.series && it.season!=null && it.episode!=null &&
+        (it.season>current.season!! || it.season==current.season && it.episode>last) }.minWithOrNull(compareBy({it.season},{it.episode},{it.path}))
+}
+class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,1) {
+    init { setWriteAheadLoggingEnabled(true) }
+    override fun onCreate(db:SQLiteDatabase) {
+        db.execSQL("CREATE TABLE source(id TEXT PRIMARY KEY,label TEXT NOT NULL,section TEXT)")
+        db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY,source TEXT,path TEXT,title TEXT,section TEXT,year INTEGER,season INTEGER,episode INTEGER,last INTEGER)")
+        db.execSQL("CREATE INDEX item_source ON item(source)")
+        db.execSQL("CREATE TABLE bookmark(id TEXT PRIMARY KEY,position INTEGER,duration INTEGER,watched INTEGER,updated INTEGER)")
+        db.execSQL("CREATE TABLE language(series TEXT PRIMARY KEY,audio TEXT,sub TEXT,off INTEGER)")
+    }
+    override fun onUpgrade(db:SQLiteDatabase,old:Int,new:Int)=error("Unsupported database version")
+    private fun <T> query(sql:String,args:Array<String>?=null,map:(Cursor)->T):List<T> =
+        readableDatabase.rawQuery(sql,args).use { c -> buildList { while(c.moveToNext()) add(map(c)) } }
+    private fun entry(c:Cursor):Entry {
+        fun number(i:Int)=if(c.isNull(i)) null else c.getInt(i)
+        return Entry(c.getString(0),c.getString(1),c.getString(2),c.getString(3),Section.valueOf(c.getString(4)),number(5),number(6),number(7),number(8))
+    }
+    fun all()=Library(query("SELECT * FROM item ORDER BY title COLLATE NOCASE,season,episode,path",map=::entry),
+        query("SELECT * FROM source ORDER BY label") { Source(it.getString(0),it.getString(1),it.getString(2)?.let(Section::valueOf)) },
+        query("SELECT * FROM bookmark") { it.getString(0) to bookmark(it) }.toMap())
+    private fun bookmark(c:Cursor)=Bookmark(c.getLong(1),c.getLong(2),c.getInt(3)!=0,c.getLong(4))
+    fun find(id:String)=query("SELECT * FROM item WHERE id=?",arrayOf(id),::entry).firstOrNull()
+    fun mark(id:String)=query("SELECT * FROM bookmark WHERE id=?",arrayOf(id),::bookmark).firstOrNull()
+    fun resume()=query("SELECT item.* FROM item JOIN bookmark USING(id) WHERE watched=0 AND position>0 ORDER BY updated DESC LIMIT 1",map=::entry).firstOrNull()
+    fun pref(series:String)=query("SELECT audio,sub,off FROM language WHERE series=?",arrayOf(series)) { Languages(it.getString(0),it.getString(1),it.getInt(2)!=0) }.firstOrNull() ?: Languages()
+    fun save(id:String,pos:Long,duration:Long,watched:Boolean)=writableDatabase.execSQL(
+        "INSERT OR REPLACE INTO bookmark VALUES(?,?,?,?,?)",arrayOf<Any>(id,pos.coerceAtLeast(0),duration.coerceAtLeast(0),if(watched) 1 else 0,System.currentTimeMillis()))
+    fun save(series:String,p:Languages)=writableDatabase.execSQL("INSERT OR REPLACE INTO language VALUES(?,?,?,?)",arrayOf<Any?>(series,p.audio,p.text,if(p.off) 1 else 0))
+    fun save(s:Source)=writableDatabase.execSQL("INSERT OR REPLACE INTO source VALUES(?,?,?)",arrayOf(s.id,s.label,s.section?.name))
+    fun save(e:Entry)=writableDatabase.execSQL("INSERT OR REPLACE INTO item VALUES(?,?,?,?,?,?,?,?,?)",
+        arrayOf<Any?>(e.id,e.source,e.path,e.title,e.section.name,e.year,e.season,e.episode,e.last))
+    fun replace(s:Source,items:List<Entry>?) {
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("item","source=?",arrayOf(s.id))
+            if(items==null) db.delete("source","id=?",arrayOf(s.id)) else items.forEach(::save)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+}
+class TVApp:android.app.Application() { val db by lazy { Catalog(this) } }
