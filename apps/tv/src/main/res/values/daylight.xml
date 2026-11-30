@@ -1,0 +1,5 @@
+<resources>
+    <color name="window_surface">@android:color/system_surface_light</color>
+    <color name="widget_bg">@android:color/system_primary_container_light</color>
+    <color name="widget_fg">@android:color/system_on_primary_container_light</color>
+</resources>

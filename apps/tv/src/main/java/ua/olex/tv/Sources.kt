@@ -55,7 +55,7 @@ class LibraryModel(app:Application):AndroidViewModel(app) {
             for(s in cached.sources) {
                 try {
                     withContext(Dispatchers.IO) {
-                        val entries=scanDocuments(ctx,s)
+                        val entries=if(s.id.startsWith(NETWORK_ID)) scanNetwork(ctx,s,Server.decode(Secrets(ctx).read(s.id) ?: error("Credentials unavailable."))) else scanDocuments(ctx,s)
                         ensureActive()
                         ctx.db.replace(s,entries)
                     }
@@ -78,12 +78,29 @@ class LibraryModel(app:Application):AndroidViewModel(app) {
             } catch(e:SecurityException){state.value=state.value.copy(issues=listOf("Folder access was denied."))}
         }
     }
+    fun add(server:Server,label:String,section:Section?) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO){
+                    val id=NETWORK_ID+java.util.UUID.randomUUID()
+                    val credentials=Secrets(ctx)
+                    credentials.write(id,server.encode())
+                    try{ctx.db.save(Source(id,label,section))}
+                    catch(e:Exception){credentials.clear(id);throw e}
+                }
+                reload(true)
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){state.value=state.value.copy(issues=listOf("Could not save the network source."))}
+        }
+    }
     fun remove(s:Source) {
         scan?.cancel()
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 ctx.db.replace(s,null)
-                runCatching { ctx.contentResolver.releasePersistableUriPermission(Uri.parse(s.id),Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                if(s.id.startsWith(NETWORK_ID))Secrets(ctx).clear(s.id)
+                else runCatching{ctx.contentResolver.releasePersistableUriPermission(Uri.parse(s.id),Intent.FLAG_GRANT_READ_URI_PERMISSION)}
+                ContinueWidget.refresh(ctx)
             }
             reload(false)
         }
@@ -92,6 +109,7 @@ class LibraryModel(app:Application):AndroidViewModel(app) {
         withContext(Dispatchers.IO) {
             val p=ctx.db.mark(e.id)
             ctx.db.save(e.id,0,p?.duration ?: 0,p?.watched!=true)
+            ContinueWidget.refresh(ctx)
         }
         reload(false)
     } }
