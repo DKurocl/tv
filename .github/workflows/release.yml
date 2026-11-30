@@ -112,3 +112,25 @@ jobs:
           name: tv-signed-candidate
           path: signed/
           if-no-files-found: error
+
+  release:
+    # Every candidate that is signed with the owner key is published, so Obtainium can install it (filter ^tv-v).
+    needs: sign_candidate
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tv-signed-candidate
+      - name: Publish tv-v${{ github.run_number }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="tv-v$GITHUB_RUN_NUMBER"
+          sha256sum -c SHA256SUMS
+          gh release create "$tag" "tv-$GITHUB_RUN_NUMBER-arm64-v8a.apk" SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "TV $GITHUB_RUN_NUMBER" --notes "Signed with the owner key. Install or update through Obtainium (filter ^tv-v)."
