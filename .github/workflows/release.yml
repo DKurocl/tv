@@ -61,3 +61,54 @@ jobs:
           name: tv-unsigned
           path: apps/tv/build/outputs/apk/release/*-unsigned.apk
           if-no-files-found: error
+
+  sign_candidate:
+    needs: verification
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+      - name: Install pinned build tools
+        run: sdkmanager 'build-tools;37.0.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tv-unsigned
+          path: unsigned
+      - name: Sign the handset-test candidate with the owner key
+        shell: bash
+        env:
+          OWNER_KEYSTORE_B64: ${{ secrets.OWNER_KEYSTORE_B64 }}
+          OWNER_KEYSTORE_PASSWORD: ${{ secrets.OWNER_KEYSTORE_PASSWORD }}
+          OWNER_KEY_ALIAS: ${{ secrets.OWNER_KEY_ALIAS }}
+          OWNER_KEY_PASSWORD: ${{ secrets.OWNER_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          : "${OWNER_KEYSTORE_B64:?Missing TV repository secret OWNER_KEYSTORE_B64}"
+          : "${OWNER_KEYSTORE_PASSWORD:?Missing TV repository secret OWNER_KEYSTORE_PASSWORD}"
+          : "${OWNER_KEY_ALIAS:?Missing TV repository secret OWNER_KEY_ALIAS}"
+          : "${OWNER_KEY_PASSWORD:?Missing TV repository secret OWNER_KEY_PASSWORD}"
+          umask 077
+          export OWNER_KEYSTORE_PATH
+          OWNER_KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/tv-owner.XXXXXX")
+          trap 'rm -f -- "$OWNER_KEYSTORE_PATH"' EXIT
+          printf '%s' "$OWNER_KEYSTORE_B64" | base64 --decode > "$OWNER_KEYSTORE_PATH"
+          unset OWNER_KEYSTORE_B64
+          shopt -s nullglob
+          apks=(unsigned/*-unsigned.apk)
+          test "${#apks[@]}" -eq 1
+          mkdir signed
+          apk="tv-$GITHUB_RUN_NUMBER-arm64-v8a.apk"
+          bash scripts/sign-tv.sh "${apks[0]}" "signed/$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "signed/$apk" > "$RUNNER_TEMP/tv-badging"
+          grep -F "package: name='ua.olex.tv' versionCode='$GITHUB_RUN_NUMBER'" "$RUNNER_TEMP/tv-badging"
+          (cd signed && sha256sum "$apk" > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tv-signed-candidate
+          path: signed/
+          if-no-files-found: error
