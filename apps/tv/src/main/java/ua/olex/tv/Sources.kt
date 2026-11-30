@@ -1,5 +1,7 @@
 package ua.olex.tv
 
+import androidx.core.net.toUri
+
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -11,13 +13,15 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.util.Locale
 
-private suspend fun scanDocuments(ctx:Context,src:Source):List<Entry> {
-    val tree=Uri.parse(src.id)
+private suspend fun scanDocuments(ctx:Context,src:Source):IndexSnapshot {
+    val tree=src.id.toUri()
     val queue=ArrayDeque<Pair<String,String>>()
     queue.add(Docs.getTreeDocumentId(tree) to src.label)
     val seen=hashSetOf<String>()
     val items=mutableListOf<Entry>()
+    val captions=mutableMapOf<String,List<SubtitleFile>>()
     val columns=arrayOf(Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE)
     val power=ctx.getSystemService(PowerManager::class.java)
     while(queue.isNotEmpty()) {
@@ -26,21 +30,40 @@ private suspend fun scanDocuments(ctx:Context,src:Source):List<Entry> {
         val (id,path)=queue.removeFirst()
         if(!seen.add(id)) continue
         val c=ctx.contentResolver.query(Docs.buildChildDocumentsUriUsingTree(tree,id),columns,null,null,null) ?: error("Source unavailable")
+        val videos=mutableListOf<Entry>()
+        val text=mutableListOf<Pair<String,String>>()
         c.use {
             while(it.moveToNext()) {
                 val child=it.getString(0) ?: continue
                 val name=it.getString(1) ?: continue
                 val mime=it.getString(2)
                 if(mime==Document.MIME_TYPE_DIR) queue.add(child to "$path/$name")
-                else if(mime?.startsWith("video/")==true || Names.video(name)) items+=Names.parse(Docs.buildDocumentUriUsingTree(tree,child).toString(),src,"$path/$name")
+                else{
+                    val uri=Docs.buildDocumentUriUsingTree(tree,child).toString()
+                    if(mime?.startsWith("video/")==true || Names.video(name))videos+=Names.parse(uri,src,"$path/$name")
+                    else if(SubtitleNames.mime(name)!=null)text+=uri to name
+                }
             }
             check(!it.extras.getBoolean(Docs.EXTRA_LOADING)) { "Source is loading. Refresh to retry." }
             check(it.extras.getString(Docs.EXTRA_ERROR)==null) { "Source is offline." }
         }
+        items+=videos
+        val byStem=videos.groupBy{it.path.substringAfterLast('/').substringBeforeLast('.').lowercase(Locale.ROOT)}
+        val matches=mutableMapOf<String,MutableList<SubtitleFile>>()
+        for((uri,name) in text){
+            val stem=name.substringBeforeLast('.').lowercase(Locale.ROOT)
+            val siblings=generateSequence(stem){it.substringBeforeLast('.',"").takeIf(String::isNotEmpty)}
+                .firstNotNullOfOrNull(byStem::get).orEmpty()
+            for(video in siblings){
+                val subtitle=SubtitleNames.match(video.path.substringAfterLast('/'),uri,name) ?: continue
+                matches.getOrPut(video.id,::mutableListOf).add(subtitle)
+            }
+        }
+        captions.putAll(matches)
     }
-    return items
+    return IndexSnapshot(items,captions)
 }
-data class Shelf(val library:Library=Library(),val busy:Boolean=true,val issues:List<String> = emptyList())
+data class Shelf(val library:Library=Library(),val busy:Boolean=true,val issues:List<String> = emptyList(),val initialized:Boolean=false)
 class LibraryModel(app:Application):AndroidViewModel(app) {
     private val ctx=app as TVApp
     val state=MutableStateFlow(Shelf())
@@ -49,20 +72,23 @@ class LibraryModel(app:Application):AndroidViewModel(app) {
         scan?.cancel()
         scan=viewModelScope.launch {
             val cached=withContext(Dispatchers.IO){ctx.db.all()}
-            state.value=Shelf(cached,rescan && cached.sources.isNotEmpty())
+            state.value=Shelf(cached,rescan && cached.sources.isNotEmpty(),if(rescan)emptyList() else state.value.issues,true)
             if(!rescan)return@launch
             val issues=mutableListOf<String>()
             for(s in cached.sources) {
                 try {
                     withContext(Dispatchers.IO) {
-                        val entries=if(s.id.startsWith(NETWORK_ID)) scanNetwork(ctx,s,Server.decode(Secrets(ctx).read(s.id) ?: error("Credentials unavailable."))) else scanDocuments(ctx,s)
+                        val entries=if(s.id.startsWith(NETWORK_ID)) {
+                            val config=Server.decode(Secrets(ctx).read(s.id) ?: error("Credentials unavailable."))
+                            IndexSnapshot(scanNetwork(ctx,s,config))
+                        } else scanDocuments(ctx,s)
                         ensureActive()
-                        ctx.db.replace(s,entries)
+                        ctx.db.replaceIndex(s,entries)
                     }
                 } catch(e:CancellationException){throw e}
                 catch(e:Exception){issues+="${s.label}: ${e.localizedMessage ?: "Source unavailable"}"}
             }
-            state.value=Shelf(withContext(Dispatchers.IO){ctx.db.all()},false,issues)
+            state.value=Shelf(withContext(Dispatchers.IO){ctx.db.all()},false,issues,true)
         }
     }
     fun pauseScanning(){scan?.cancel()}
@@ -99,7 +125,7 @@ class LibraryModel(app:Application):AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 ctx.db.replace(s,null)
                 if(s.id.startsWith(NETWORK_ID))Secrets(ctx).clear(s.id)
-                else runCatching{ctx.contentResolver.releasePersistableUriPermission(Uri.parse(s.id),Intent.FLAG_GRANT_READ_URI_PERMISSION)}
+                else runCatching{ctx.contentResolver.releasePersistableUriPermission(s.id.toUri(),Intent.FLAG_GRANT_READ_URI_PERMISSION)}
                 ContinueWidget.refresh(ctx)
             }
             reload(false)

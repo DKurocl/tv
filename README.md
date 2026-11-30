@@ -12,3 +12,12 @@ TV is a personal video library for Pixel 10 Pro running Android 17. The reposito
 6. Run the checks in CI, sign the release with the existing owner key and verify the downloaded APK certificate and version. Obtainium tracks releases whose title starts with tv-.
 
 The list describes the intended sequence. A source commit alone does not establish device performance or release readiness.
+
+## Source behavior
+
+The app indexes folders explicitly selected through Android's document picker. Locally indexed files can include matching ASS, SSA, SRT and WebVTT sidecars. When the sending app supplies a temporary content grant, a file can be reopened through that app if the grant expires.
+Cached video previews use a platform hardware decoder with a bounded decode window. They are generated only for local SDR frames the decoder can expose to the preview pipeline.
+
+SMB uses signed SMB2/3 with NTLM authentication. WebDAV and Jellyfin use HTTPS with platform certificate validation. HTTP-based videos require byte-range support. Jellyfin uses direct streaming. Cast uses the default receiver and therefore depends on the receiver's supported codecs and containers. The phone does not transcode video for a receiver.
+
+The [device verification guide](docs/DEVICE-VERIFICATION.md) records profile, performance, signing and Obtainium requirements. Robolectric renders and loopback protocol tests exercise deterministic app behavior. Device acceptance is tracked separately.

@@ -2,7 +2,11 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package ua.olex.tv
 
+import androidx.core.net.toUri
+
 import android.Manifest
+import android.annotation.SuppressLint
+import android.graphics.Rect
 import android.app.PictureInPictureParams
 import android.app.Presentation
 import android.content.*
@@ -18,17 +22,15 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.*
@@ -46,13 +48,15 @@ import kotlin.math.roundToInt
 class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
     private lateinit var phone:PlayerView
     private lateinit var panel:ComposeView
+    private val cadence=DisplayCadence()
+    private val preferences by lazy { PlaybackSettings(this) }
     private val displays by lazy { getSystemService(DisplayManager::class.java) }
     private var presentation:Presentation?=null
     private var television:PlayerView?=null
     private var service:Playback?=null
     private var player by mutableStateOf<Player?>(null)
     private var bound=false
-    private var pip=false
+    private var pip by mutableStateOf(false)
     private var show by mutableStateOf(true)
     private var menu by mutableStateOf<String?>(null)
     private var status by mutableStateOf<String?>(null)
@@ -102,6 +106,8 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
             remote=p.deviceInfo.playbackType==DeviceInfo.PLAYBACK_TYPE_REMOTE
             phone.keepScreenOn=actuallyPlaying && !remote
             television?.keepScreenOn=actuallyPlaying
+            updatePip()
+            updateCadence()
             if(events.contains(Player.EVENT_IS_PLAYING_CHANGED) || events.contains(Player.EVENT_DEVICE_INFO_CHANGED))reveal()
             if(events.contains(Player.EVENT_POSITION_DISCONTINUITY) || events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) ||
                 events.contains(Player.EVENT_TIMELINE_CHANGED))revision++
@@ -133,8 +139,19 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         }
         volumeControlStream=AudioManager.STREAM_MUSIC
         phone=PlayerView(this).apply{useController=false}
-        panel=ComposeView(this).apply{setContent{AppTheme{PowerAware{Controls()}}}}
+        panel=ComposeView(this).apply{
+            setContent { AppTheme { PowerAware {
+                val skip=LocalPowerSave.current || pip
+                val motion=MaterialTheme.motionScheme
+                AnimatedVisibility(
+                    visible=show,
+                    enter=fadeIn(if(skip)snap() else motion.defaultEffectsSpec()),
+                    exit=fadeOut(if(skip)snap() else motion.fastEffectsSpec()),
+                ){Controls()}
+            } } }
+        }
         setContentView(FrameLayout(this).apply{addView(phone);addView(panel)})
+        phone.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> updatePip() }
         gestures()
         bound=bindService(Intent(this,Playback::class.java).setAction(Playback.BIND),connection,BIND_AUTO_CREATE)
         if(!bound)fail("Playback service is unavailable.")
@@ -149,6 +166,7 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
     }
     override fun onDestroy(){
         panel.removeCallbacks(hide)
+        cadence.route(null,null)
         player?.removeListener(listener)
         phone.player=null;television?.player=null;presentation?.dismiss()
         if(bound)unbindService(connection)
@@ -169,6 +187,7 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         val s=service ?: return
         val display=displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull()
         if(!force && display?.displayId==presentation?.display?.displayId)return
+        cadence.route(null,null)
         television?.player=null;presentation?.dismiss();television=null;presentation=null
         phone.player=null
         phone.subtitleView?.let{v->
@@ -182,22 +201,33 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
             catch(_:WindowManager.InvalidDisplayException){dest.dismiss();fail("The external display is no longer available.")}
         }
         attached=television!=null
-        (television ?: phone).apply{
+        val video=television ?: phone
+        video.apply{
             player=s.player
             subtitleView?.withAssSupport(s.subs)
             keepScreenOn=actuallyPlaying && !remote
         }
+        cadence.route(video.videoSurfaceView as? SurfaceView,presentation?.window ?: window)
+        updatePip()
+        updateCadence()
         reveal()
+    }
+    private fun updateCadence() {
+        val p=player ?: return
+        val format=service?.local?.videoFormat
+        val fps=format?.frameRate ?: 0f
+        cadence.update(fps,p.playbackParameters.speed,actuallyPlaying && !remote)
     }
     private fun cancelNext(){countdown?.cancel();countdown=null;nextUp=0}
     private fun startNext(){
+        if(!preferences.autoplay)return
         val current=service?.current ?: return
         countdown=lifecycleScope.launch {
             val next=withContext(Dispatchers.IO){next(current,(application as TVApp).db.all().items)} ?: return@launch
             reveal()
             for(i in 5 downTo 1){nextUp=i;delay(1000)}
             nextUp=0
-            intent.data=android.net.Uri.parse(next.id)
+            intent.data=next.id.toUri()
             service?.open(next.id,next.path.substringAfterLast('/'),::fail)
         }
     }
@@ -219,10 +249,18 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
             status=if(MediaRouter2.getInstance(this).showSystemOutputSwitcher())null else "Output switcher unavailable."
         }
     }
-    private fun startPip(){
-        if(actuallyPlaying && !remote && !attached)enterPictureInPictureMode(PictureInPictureParams.Builder().build())
+    private fun pipParams():PictureInPictureParams {
+        val rect=Rect()
+        val params=PictureInPictureParams.Builder().setAutoEnterEnabled(preferences.automaticPip && actuallyPlaying && !remote && !attached)
+        if(phone.getGlobalVisibleRect(rect) && !rect.isEmpty)params.setSourceRectHint(rect)
+        return params.build()
     }
-    override fun onUserLeaveHint(){super.onUserLeaveHint();startPip()}
+    private fun updatePip(){
+        if(!pip && ::phone.isInitialized)setPictureInPictureParams(pipParams())
+    }
+    private fun startPip(){
+        if(actuallyPlaying && !remote && !attached)enterPictureInPictureMode(pipParams())
+    }
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode:Boolean,newConfig:Configuration){
         super.onPictureInPictureModeChanged(isInPictureInPictureMode,newConfig)
         pip=isInPictureInPictureMode
@@ -234,7 +272,12 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         if(p.isCurrentMediaItemSeekable)p.seekTo((p.currentPosition+offset).coerceIn(0,p.duration.takeIf{it>0} ?: Long.MAX_VALUE))
         reveal()
     }
+    @SuppressLint("ClickableViewAccessibility") // GestureDetector calls performClick for a confirmed tap.
     private fun gestures(){
+        phone.setOnClickListener {
+            if(show && !attached && !remote && status==null)show=false else reveal()
+        }
+        phone.contentDescription="Video. Tap for controls."
         val audio=getSystemService(AudioManager::class.java)
         var zoom=1f
         val scale=ScaleGestureDetector(this,object:ScaleGestureDetector.SimpleOnScaleGestureListener(){
@@ -254,8 +297,7 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
                 return true
             }
             override fun onSingleTapConfirmed(e:MotionEvent):Boolean{
-                if(show && !attached && !remote && status==null)show=false else reveal()
-                return true
+                return phone.performClick()
             }
             override fun onDoubleTap(e:MotionEvent):Boolean{seek(if(e.x<phone.width/2) -10000 else 10000);return true}
             override fun onScroll(first:MotionEvent?,last:MotionEvent,dx:Float,dy:Float):Boolean{
@@ -273,7 +315,6 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         phone.setOnTouchListener{_,event->scale.onTouchEvent(event);touch.onTouchEvent(event);true}
     }
     @Composable private fun Controls(){
-        if(!show)return
         val p=player
         val s=service
         val page=menu
@@ -301,39 +342,23 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
             }
             return
         }
-        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)){
-            Surface(Modifier.align(Alignment.TopStart),shape=MaterialTheme.shapes.extraLarge,color=MaterialTheme.colorScheme.surfaceContainer){
-                Row(Modifier.padding(4.dp),verticalAlignment=Alignment.CenterVertically){
-                    RoundAction("Back",Glyph.BACK){finish()}
-                    Text(title,Modifier.widthIn(max=320.dp).padding(horizontal=12.dp),style=MaterialTheme.typography.titleLarge,maxLines=1,overflow=TextOverflow.Ellipsis)
+        val playbackState=revision.let { p?.playbackState }
+        PlayerPanel(
+            PlayerPanelState(title,p!=null,actuallyPlaying,p?.isCurrentMediaItemSeekable==true,remote,attached,
+                playbackState==Player.STATE_BUFFERING || p?.currentMediaItem==null,nextUp,status,chapters.isNotEmpty(),p?.playbackParameters?.speed ?: 1f),
+            back=::finish,dismiss={status=null;reveal()},toggle={
+                if(p?.isPlaying==true)p.pause()
+                else if(p!=null){
+                    if(p.playbackState==Player.STATE_ENDED)p.seekTo(0)
+                    if(p.playerError!=null)p.prepare()
+                    p.play()
                 }
-            }
-            if(status!=null)Surface(Modifier.align(Alignment.Center),shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerHighest){
-                Column(Modifier.widthIn(max=360.dp).padding(16.dp)){
-                    Text(status.orEmpty())
-                    TextButton(onClick={status=null;reveal()}){Text("Dismiss")}
-                }
-            }
-            if(p!=null)Surface(Modifier.align(Alignment.BottomCenter),shape=MaterialTheme.shapes.extraLarge,color=MaterialTheme.colorScheme.surfaceContainer){
-                Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp)){
-                    if(attached || remote)Text(if(remote) "Playing on TV" else "External display",Modifier.padding(start=8.dp),style=MaterialTheme.typography.labelMedium)
-                    if(nextUp>0)TextButton(onClick=::cancelNext){Text("Next episode in $nextUp · Cancel")}
-                    Timeline(p,actuallyPlaying,revision,chapters,::reveal)
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
-                        FilledTonalButton(onClick={
-                            if(p.isPlaying)p.pause() else {if(p.playbackState==Player.STATE_ENDED)p.seekTo(0);p.play()};reveal()
-                        }){Text(if(actuallyPlaying) "Pause" else "Play")}
-                        listOf("Audio","Subtitles","Speed").forEach{label->TextButton(onClick={menu=label}){Text(label)}}
-                        if(chapters.isNotEmpty())TextButton(onClick={menu="Chapters"}){Text("Chapters")}
-                        TextButton(onClick=::startPip,enabled=actuallyPlaying && !remote && !attached){Text("PiP")}
-                        TextButton(onClick={
-                            if(checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK)==PackageManager.PERMISSION_GRANTED)connect()
-                            else permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-                        }){Text("Cast")}
-                    }
-                }
-            }
-        }
+                reveal()
+            },seek=::seek,openPage={menu=it},pip=::startPip,cast={
+                if(checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK)==PackageManager.PERMISSION_GRANTED)connect()
+                else permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            },cancelNext=::cancelNext,
+        ){if(p!=null)Timeline(p,actuallyPlaying && show,revision,chapters,::reveal)}
     }
 }
 internal data class Marker(val start:Long,val end:Long,val name:String){
@@ -363,7 +388,7 @@ internal fun markers(t:Tracks,extra:Metadata?):List<Marker> =
     val preview=drag
     val id=p.currentMediaItem?.mediaId
     if(preview!=null && id!=null && p.deviceInfo.playbackType==DeviceInfo.PLAYBACK_TYPE_LOCAL)
-        LocalFrame(id,((preview*duration).toLong()/5000)*5000,Modifier.size(144.dp,80.dp))
-    Slider(drag ?: (elapsed.toFloat()/duration).coerceIn(0f,1f),{drag=it;touch()},
-        enabled=p.isCurrentMediaItemSeekable,onValueChangeFinished={drag?.let{p.seekTo((it*duration).toLong())};drag=null;touch()})
+        LocalFrame(id,(preview.toLong()/5000)*5000,Modifier.size(144.dp,80.dp))
+    ScrubBar(drag?.toLong() ?: elapsed,duration,p.isCurrentMediaItemSeekable,
+        onDrag={drag=it;touch()},committed={drag?.let{p.seekTo(it.toLong())};drag=null;touch()})
 }

@@ -1,0 +1,8 @@
+<lint>
+    <!-- TV is intentionally restricted to the owner's ARM64 Pixel. -->
+    <issue id="ChromeOsAbiSupport"><ignore path="build.gradle.kts"/></issue>
+    <!-- The owner requires immersive landscape for the player on that phone. -->
+    <issue id="DiscouragedApi"><ignore path="src/main/AndroidManifest.xml"/></issue>
+    <!-- Dependency changes require a deliberate pin review. -->
+    <issue id="NewerVersionAvailable" severity="informational"/>
+</lint>

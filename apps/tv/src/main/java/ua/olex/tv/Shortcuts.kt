@@ -12,8 +12,7 @@ import android.widget.RemoteViews
 import java.util.concurrent.Executors
 
 private fun openTV(context:Context,resume:Boolean):PendingIntent {
-    val intent=Intent(context,MainActivity::class.java).apply {
-        if(resume) action=MainActivity.RESUME
+    val intent=Intent(context,if(resume)PlayerActivity::class.java else MainActivity::class.java).apply {
         flags=Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
     return PendingIntent.getActivity(context,if(resume) 1 else 0,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -34,6 +33,7 @@ class ContinueWidget:AppWidgetProvider() {
         private fun render(context:Context,manager:AppWidgetManager,ids:IntArray) {
             val title=(context.applicationContext as TVApp).db.resume()
             val views=RemoteViews(context.packageName,R.layout.continue_widget)
+            views.setInt(R.id.continue_icon,"setColorFilter",context.getColor(R.color.widget_fg))
             views.setTextViewText(R.id.continue_title,title?.title ?: "Open library")
             views.setOnClickPendingIntent(R.id.continue_root,openTV(context,title!=null))
             manager.updateAppWidget(ids,views)
@@ -41,9 +41,27 @@ class ContinueWidget:AppWidgetProvider() {
     }
 }
 class ContinueTile:TileService() {
+    private var revision=0
+    private var available=false
     override fun onStartListening() {
         super.onStartListening()
-        qsTile?.apply { state=Tile.STATE_INACTIVE;updateTile() }
+        val ticket=++revision
+        val app=application as TVApp
+        worker.execute {
+            val resume=app.db.resume()!=null
+            mainExecutor.execute {
+                if(ticket==revision){
+                    available=resume
+                    qsTile?.apply {
+                        state=if(resume)Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+                        subtitle=if(resume) "Resume video" else "Open library"
+                        updateTile()
+                    }
+                }
+            }
+        }
     }
-    override fun onClick() { super.onClick();startActivityAndCollapse(openTV(this,true)) }
+    override fun onStopListening(){revision++;super.onStopListening()}
+    override fun onClick(){super.onClick();startActivityAndCollapse(openTV(this,available))}
+    companion object { private val worker=Executors.newSingleThreadExecutor() }
 }

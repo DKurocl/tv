@@ -11,6 +11,7 @@ import com.hierynomus.mssmb2.SMB2ShareAccess
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
+import com.hierynomus.smbj.auth.NtlmAuthenticator
 import com.hierynomus.smbj.share.DiskShare
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -48,7 +49,7 @@ data class Server(val protocol:Protocol,val address:String,val user:String,val c
 }
 internal const val MEDIA_AUTHORITY="ua.olex.tv.media"
 internal const val NETWORK_ID="server:"
-private val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+private val sourceClient=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
     .connectTimeout(8,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).build()
 private fun HttpUrl.within(base:HttpUrl)=scheme==base.scheme && host==base.host && port==base.port &&
     encodedPath.startsWith(base.encodedPath) && username.isEmpty() && password.isEmpty()
@@ -61,7 +62,7 @@ private fun Server.request(url:HttpUrl):Request.Builder {
 }
 private class Smb(server:Server):Closeable {
     private val client=SMBClient(SmbConfig.builder().withTimeout(12,TimeUnit.SECONDS)
-        .withSoTimeout(15,TimeUnit.SECONDS).withSigningRequired(true).build())
+        .withSoTimeout(15,TimeUnit.SECONDS).withSigningRequired(true).withAuthenticators(NtlmAuthenticator.Factory()).build())
     val share:DiskShare
     init{
         try {
@@ -74,7 +75,7 @@ private class Smb(server:Server):Closeable {
     }
     override fun close()=client.close()
 }
-internal suspend fun scanNetwork(ctx:Context,source:Source,server:Server):List<Entry> {
+internal suspend fun scanNetwork(ctx:Context,source:Source,server:Server,client:OkHttpClient=sourceClient):List<Entry> {
     val power=ctx.getSystemService(PowerManager::class.java)
     suspend fun active(){
         currentCoroutineContext().ensureActive()
@@ -174,7 +175,7 @@ internal interface SeekableMedia:Closeable{
     val length:Long
     fun read(offset:Long,size:Int,output:ByteArray):Int
 }
-internal fun openNetwork(server:Server,locator:String):SeekableMedia {
+internal fun openNetwork(server:Server,locator:String,client:OkHttpClient=sourceClient):SeekableMedia {
     if(server.protocol==Protocol.SMB){
         require(locator.split('\\').all{it.isNotBlank() && it!="." && it!=".." && '/' !in it})
         val smb=Smb(server)

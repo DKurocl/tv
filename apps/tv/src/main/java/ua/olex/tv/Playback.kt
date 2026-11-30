@@ -1,10 +1,12 @@
 @file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 package ua.olex.tv
 
+import androidx.core.net.toUri
+
+import android.app.PendingIntent
 import android.content.Intent
 import android.os.Binder
 import android.os.IBinder
-import android.net.Uri
 import androidx.media3.common.*
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.*
@@ -38,6 +40,7 @@ class Playback:MediaSessionService() {
     var current:Entry?=null
         private set
     private var languages=Languages()
+    private data class OpenVideo(val entry:Entry,val pref:Languages,val pos:Long,val text:List<SubtitleFile>)
     private var loading:Job?=null
     private val lan by lazy { LanMediaServer(this) }
     override fun onCreate() {
@@ -51,11 +54,14 @@ class Playback:MediaSessionService() {
             if(MimeTypes.isVideo(mime)) list.filter { it.hardwareAccelerated && !it.softwareOnly } else list
         }
         local=ExoPlayer.Builder(this).setRenderersFactory(renderers.withAssSupport(subs)).setMediaSourceFactory(media)
-            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS).setHandleAudioBecomingNoisy(true)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+            .setWakeMode(C.WAKE_MODE_LOCAL).setHandleAudioBecomingNoisy(true)
             .setAudioAttributes(AudioAttributes.DEFAULT,true).build()
         subs.init(local)
         player=local
-        session=MediaSession.Builder(this,local).build()
+        val library=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
+        session=MediaSession.Builder(this,local).setSessionActivity(library).build()
+        addSession(session)
         player.addListener(events)
     }
     private val events=object:Player.Listener {
@@ -77,24 +83,31 @@ class Playback:MediaSessionService() {
         checkpoint();loading?.cancel()
         loading=jobs.launch {
             try {
-                val (entry,pref,pos)=withContext(Dispatchers.IO) {
+                val (entry,pref,pos,text)=withContext(Dispatchers.IO) {
                     val v=if(id==null) db.resume() ?: error("Nothing to continue yet.")
                     else db.find(id) ?: run {
-                        val uri=Uri.parse(id)
+                        val uri=id.toUri()
                         val name=label ?: contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
                             if(it.moveToFirst()) it.getString(0) else null
                         } ?: uri.lastPathSegment.orEmpty()
                         Names.parse(id,Source("handoff","Open with",null),name).also(db::save)
                     }
-                    Triple(v,db.pref(v.series),db.mark(v.id)?.resume ?: 0L)
+                    OpenVideo(v,db.pref(v.series),db.mark(v.id)?.resume ?: 0L,db.subtitles(v.id))
                 }
                 current=entry;languages=pref
                 player.trackSelectionParameters=player.trackSelectionParameters.buildUpon()
                     .clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT)
                     .setPreferredAudioLanguage(pref.audio).setPreferredTextLanguage(pref.text).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,pref.off).build()
-                val uri=Uri.parse(entry.id)
+                val uri=entry.id.toUri()
+                val resume=Intent(this@Playback,PlayerActivity::class.java).setData(uri).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                session.setSessionActivity(PendingIntent.getActivity(this@Playback,0,resume,PendingIntent.FLAG_IMMUTABLE))
                 val mime=contentResolver.getType(uri) ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(entry.path.substringAfterLast('.').lowercase())
-                player.setMediaItem(MediaItem.Builder().setMediaId(entry.id).setUri(uri).setMimeType(mime)
+                val subtitles=text.map{file->
+                    MediaItem.SubtitleConfiguration.Builder(file.uri.toUri()).setMimeType(file.mime)
+                        .setLanguage(file.language).setLabel(file.name)
+                        .setSelectionFlags(if(file.forced)C.SELECTION_FLAG_FORCED else 0).build()
+                }
+                player.setMediaItem(MediaItem.Builder().setMediaId(entry.id).setUri(uri).setMimeType(mime).setSubtitleConfigurations(subtitles)
                     .setMediaMetadata(MediaMetadata.Builder().setTitle(entry.title).setMediaType(MediaMetadata.MEDIA_TYPE_VIDEO).build()).build(),pos)
                 player.prepare();player.play()
             } catch(e:CancellationException){throw e}
@@ -124,7 +137,16 @@ class Playback:MediaSessionService() {
         else {stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
     }
     override fun onDestroy(){
-        checkpoint();jobs.cancel();player.removeListener(events);session.release();player.release();subs.release();lan.stop();writer.shutdown();super.onDestroy()
+        checkpoint()
+        jobs.cancel()
+        player.removeListener(events)
+        removeSession(session)
+        session.release()
+        player.release()
+        subs.release()
+        lan.stop()
+        writer.shutdown()
+        super.onDestroy()
     }
     companion object {const val BIND="ua.olex.tv.BIND"}
 }

@@ -3,7 +3,7 @@
         <item name="android:windowBackground">@color/window_surface</item>
         <item name="android:windowSplashScreenBackground">@color/window_surface</item>
         <item name="android:windowSplashScreenAnimatedIcon">@mipmap/tv_launcher</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightStatusBar">@bool/light_bars</item>
     </style>
     <style name="PlayerTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>

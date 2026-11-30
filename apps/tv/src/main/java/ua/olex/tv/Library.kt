@@ -3,6 +3,7 @@ package ua.olex.tv
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import androidx.core.database.sqlite.transaction
 import android.database.sqlite.SQLiteOpenHelper
 import java.text.Normalizer
 import java.util.Locale
@@ -18,6 +19,8 @@ data class Entry(val id:String,val source:String,val path:String,val title:Strin
 data class Bookmark(val position:Long,val duration:Long,val watched:Boolean,val updated:Long) {
     val resume get()=if(watched) 0L else position.coerceIn(0,duration.coerceAtLeast(0))
 }
+data class SubtitleFile(val uri:String,val name:String,val mime:String,val language:String?,val forced:Boolean)
+data class IndexSnapshot(val entries:List<Entry>,val captions:Map<String,List<SubtitleFile>> = emptyMap())
 data class Languages(val audio:String?=null,val text:String?=null,val off:Boolean=false)
 data class Library(val items:List<Entry> = emptyList(),val sources:List<Source> = emptyList(),val marks:Map<String,Bookmark> = emptyMap()) {
     val resume get()=items.filter { marks[it.id]?.let { m -> !m.watched && m.position>0 }==true }.sortedByDescending { marks[it.id]?.updated }
@@ -55,7 +58,7 @@ fun next(current:Entry,items:List<Entry>):Entry? {
     return items.filter { it.series==current.series && it.season!=null && it.episode!=null &&
         (it.season>current.season!! || it.season==current.season && it.episode>last) }.minWithOrNull(compareBy({it.season},{it.episode},{it.path}))
 }
-class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,1) {
+class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,2) {
     init { setWriteAheadLoggingEnabled(true) }
     override fun onCreate(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE source(id TEXT PRIMARY KEY,label TEXT NOT NULL,section TEXT)")
@@ -63,8 +66,18 @@ class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,1) {
         db.execSQL("CREATE INDEX item_source ON item(source)")
         db.execSQL("CREATE TABLE bookmark(id TEXT PRIMARY KEY,position INTEGER,duration INTEGER,watched INTEGER,updated INTEGER)")
         db.execSQL("CREATE TABLE language(series TEXT PRIMARY KEY,audio TEXT,sub TEXT,off INTEGER)")
+        createSubtitles(db)
     }
-    override fun onUpgrade(db:SQLiteDatabase,old:Int,new:Int)=error("Unsupported database version")
+    override fun onUpgrade(db:SQLiteDatabase,old:Int,new:Int){
+        check(old==1 && new==2){"Unsupported database version"}
+        createSubtitles(db)
+    }
+    private fun createSubtitles(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE subtitle(video TEXT,uri TEXT,name TEXT,mime TEXT,language TEXT,forced INTEGER,PRIMARY KEY(video,uri))")
+    }
+    fun subtitles(id:String)=query("SELECT uri,name,mime,language,forced FROM subtitle WHERE video=? ORDER BY name",arrayOf(id)){
+        SubtitleFile(it.getString(0),it.getString(1),it.getString(2),it.getString(3),it.getInt(4)!=0)
+    }
     private fun <T> query(sql:String,args:Array<String>?=null,map:(Cursor)->T):List<T> =
         readableDatabase.rawQuery(sql,args).use { c -> buildList { while(c.moveToNext()) add(map(c)) } }
     private fun entry(c:Cursor):Entry {
@@ -73,7 +86,7 @@ class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,1) {
     }
     fun all()=Library(query("SELECT * FROM item ORDER BY title COLLATE NOCASE,season,episode,path",map=::entry),
         query("SELECT * FROM source ORDER BY label") { Source(it.getString(0),it.getString(1),it.getString(2)?.let(Section::valueOf)) },
-        query("SELECT * FROM bookmark") { it.getString(0) to bookmark(it) }.toMap())
+        query("SELECT bookmark.* FROM bookmark JOIN item USING(id)") { it.getString(0) to bookmark(it) }.toMap())
     private fun bookmark(c:Cursor)=Bookmark(c.getLong(1),c.getLong(2),c.getInt(3)!=0,c.getLong(4))
     fun find(id:String)=query("SELECT * FROM item WHERE id=?",arrayOf(id),::entry).firstOrNull()
     fun mark(id:String)=query("SELECT * FROM bookmark WHERE id=?",arrayOf(id),::bookmark).firstOrNull()
@@ -85,14 +98,25 @@ class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,1) {
     fun save(s:Source)=writableDatabase.execSQL("INSERT OR REPLACE INTO source VALUES(?,?,?)",arrayOf(s.id,s.label,s.section?.name))
     fun save(e:Entry)=writableDatabase.execSQL("INSERT OR REPLACE INTO item VALUES(?,?,?,?,?,?,?,?,?)",
         arrayOf<Any?>(e.id,e.source,e.path,e.title,e.section.name,e.year,e.season,e.episode,e.last))
-    fun replace(s:Source,items:List<Entry>?) {
-        val db=writableDatabase
-        db.beginTransaction()
-        try {
-            db.delete("item","source=?",arrayOf(s.id))
-            if(items==null) db.delete("source","id=?",arrayOf(s.id)) else items.forEach(::save)
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+    fun replace(s:Source,items:List<Entry>?){
+        replaceIndex(s,items?.let(::IndexSnapshot))
+    }
+    fun replaceIndex(s:Source,index:IndexSnapshot?){
+        writableDatabase.transaction {
+            val exists=rawQuery("SELECT 1 FROM source WHERE id=?",arrayOf(s.id)).use(Cursor::moveToFirst)
+            if(!exists)return@transaction
+            execSQL("DELETE FROM subtitle WHERE video IN (SELECT id FROM item WHERE source=?)",arrayOf(s.id))
+            delete("item","source=?",arrayOf(s.id))
+            if(index==null)delete("source","id=?",arrayOf(s.id))
+            else{
+                index.entries.forEach(::save)
+                index.captions.forEach{(video,files)->
+                    files.forEach{f->
+                        execSQL("INSERT INTO subtitle VALUES(?,?,?,?,?,?)",arrayOf<Any?>(video,f.uri,f.name,f.mime,f.language,if(f.forced)1 else 0))
+                    }
+                }
+            }
+        }
     }
 }
 class TVApp:android.app.Application() { val db by lazy { Catalog(this) } }

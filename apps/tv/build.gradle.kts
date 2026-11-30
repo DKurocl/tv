@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android)
     alias(libs.plugins.compose)
+    alias(libs.plugins.baseline) apply false
 }
 android {
     namespace = "ua.olex.tv"
@@ -21,7 +22,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     lint { warningsAsErrors = true }
@@ -29,19 +31,34 @@ android {
 dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.material3)
-    implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
-    implementation("androidx.media3:media3-exoplayer:1.11.1")
-    implementation("androidx.media3:media3-ui:1.11.1")
-    implementation("androidx.media3:media3-session:1.11.1")
-    implementation("androidx.media3:media3-cast:1.11.1")
-    implementation("io.github.peerless2012:ass-media:0.6.0-beta01")
-    implementation("com.hierynomus:smbj:0.14.0")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    testImplementation("org.robolectric:robolectric:4.17")
-    testImplementation("junit:junit:4.13.2")
+    implementation(libs.activity.compose)
+    implementation(libs.fragment)
+    implementation(libs.lifecycle.runtime.compose)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui)
+    implementation(libs.media3.session)
+    implementation(libs.media3.cast)
+    implementation(libs.libass)
+    implementation(libs.smbj)
+    implementation(libs.okhttp)
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.espresso)
+    testImplementation(libs.mockwebserver)
+    testImplementation(libs.okhttp.tls)
+    testImplementation(libs.junit)
 }
 
+val testToolchains = extensions.getByType<JavaToolchainService>()
 tasks.withType<Test>().configureEach {
+    // Robolectric's Android 17 SDK requires JDK 21. Gradle and AGP still run on JDK 17.
+    javaLauncher.set(testToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
     jvmArgs("--add-exports=java.base/jdk.internal.access=ALL-UNNAMED", "--add-opens=java.base/java.io=ALL-UNNAMED")
+    systemProperty("tv.gallery.dir", layout.buildDirectory.dir("reports/gallery").get().asFile.absolutePath)
+}
+
+if (providers.gradleProperty("deviceChecks").orNull == "true") {
+    apply(plugin = "androidx.baselineprofile")
+    dependencies.add("baselineProfile", project(":benchmark"))
 }

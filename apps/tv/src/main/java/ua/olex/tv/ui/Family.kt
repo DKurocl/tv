@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.ripple
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -122,6 +124,8 @@ internal fun FamilyRow(
     enabled: Boolean = true, danger: Boolean = false, leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null, toggle: Boolean? = null, selected: Boolean? = null,
     interaction: MutableInteractionSource = remember { MutableInteractionSource() },
+    onLongClick: (() -> Unit)? = null,
+    longClickLabel: String? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -159,9 +163,16 @@ internal fun FamilyRow(
     // Music's pages sit on the plain surface (Earbuds and VPN on surfaceContainer), so its rows
     // take one step more tone to keep the same contrast against the page.
     val container = if (androidx.compose.foundation.isSystemInDarkTheme()) cs.surfaceContainerHigh else cs.surfaceBright
-    if (onClick != null) Surface(onClick = onClick, enabled = enabled, shape = shape, color = container, interactionSource = interaction,
-        modifier = modifier.fillMaxWidth().then(semantics), content = content)
-    else Surface(shape = shape, color = container, modifier = modifier.fillMaxWidth().then(semantics), content = content)
+    val row=modifier.fillMaxWidth().then(semantics)
+    when {
+        onClick!=null && onLongClick!=null -> Surface(shape=shape,color=container,modifier=row){
+            Box(Modifier.combinedClickable(enabled=enabled,interactionSource=interaction,indication=ripple(),
+                onLongClickLabel=longClickLabel,onLongClick=onLongClick,onClick=onClick)){content()}
+        }
+        onClick!=null -> Surface(onClick=onClick,enabled=enabled,shape=shape,color=container,
+            interactionSource=interaction,modifier=row,content=content)
+        else -> Surface(shape=shape,color=container,modifier=row,content=content)
+    }
 }
 
 /** A setting's on/off: the whole row toggles, the Pixel switch on its vertical centre shows the state. */

@@ -1,5 +1,7 @@
 package ua.olex.tv
 
+import androidx.core.net.toUri
+
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -23,19 +25,23 @@ import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Chromecast and Nest speakers, through Google's Default Media Receiver (plays FLAC, MP3, AAC,
- * Opus, WAV). Chosen in Android's output switcher; playback moves there and back with the queue.
+ * Chromecast and Google TV use the Default Media Receiver.
+ * Direct playback depends on the receiver supporting the source container and codecs.
  */
 class CastOptionsProvider : OptionsProvider {
     override fun getCastOptions(context: Context): CastOptions = CastOptions.Builder()
         .setReceiverApplicationId(CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)
         .setRemoteToLocalEnabled(true)
+        .setShowSystemOutputSwitcherOnCastIconClick(true)
+        .setMediaTransferRestrictedToSelfProviders(true)
+        .setResumeSavedSession(false)
+        .setEnableReconnectionService(false)
         .setStopReceiverApplicationWhenEndingSession(true)
         .build()
     override fun getAdditionalSessionProviders(context: Context): List<SessionProvider>? = null
 }
 
-/** The speaker cannot open the phone's content:// files, so each queued song gets a LAN address. */
+/** The receiver needs a LAN URL for each local video. */
 @OptIn(UnstableApi::class)
 internal class LanMediaItemConverter(private val server: LanMediaServer) : MediaItemConverter {
     private val delegate = DefaultMediaItemConverter()
@@ -71,7 +77,7 @@ internal class LanMediaServer(private val context: Context, private val address:
         val key = active.keys.getOrPut(uri) {
             active.keys.size.toString(16).also { active.files[it] = uri }
         }
-        return Uri.parse("http://${active.server.inetAddress.hostAddress}:${active.server.localPort}/${active.token}/$key")
+        return "http://${active.server.inetAddress.hostAddress}:${active.server.localPort}/${active.token}/$key".toUri()
     }
 
     private fun open(): Session? {

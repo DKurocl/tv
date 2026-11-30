@@ -1,10 +1,10 @@
 package ua.olex.tv
 
+import androidx.core.net.toUri
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.MediaMetadataRetriever
-import android.net.Uri
 import android.os.PowerManager
 import android.util.LruCache
 import androidx.compose.foundation.Image
@@ -38,16 +38,9 @@ private object Frames {
             val target=File(folder,key)
             val cached=if(target.isFile)BitmapFactory.decodeFile(target.path) else null
             if(cached!=null){target.setLastModified(System.currentTimeMillis());memory.put(key,cached);return@withContext cached}
-            val frame=runCatching{
-                MediaMetadataRetriever().use{decoder->
-                    decoder.setDataSource(ctx,Uri.parse(id))
-                    val w=decoder.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: return@use null
-                    val h=decoder.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: return@use null
-                    if(minOf(w,h)<=0 || !permitted())return@use null
-                    val scale=224.0/maxOf(w,h)
-                    decoder.getScaledFrameAtTime(time*1000,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                        (w*scale).toInt().coerceAtLeast(1),(h*scale).toInt().coerceAtLeast(1))
-                }
+            val job = currentCoroutineContext()[Job]
+            val frame = runCatching {
+                HardwareFrame.read(ctx, id.toUri(), time) { job?.isActive != false && permitted() }
             }.getOrNull() ?: return@withContext null
             ensureActive()
             if(!permitted())return@withContext null
@@ -70,7 +63,7 @@ private object Frames {
 }
 @Composable internal fun LocalFrame(id:String,ms:Long,modifier:Modifier=Modifier) {
     val powerSave=LocalPowerSave.current
-    if(Uri.parse(id).authority==MEDIA_AUTHORITY || powerSave)return
+    if(id.toUri().authority==MEDIA_AUTHORITY || powerSave)return
     val ctx=LocalContext.current.applicationContext
     val key=remember(id,ms){hash("$id\n$ms")}
     val frame by produceState(Frames.get(key),key){

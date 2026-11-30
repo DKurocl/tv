@@ -1,5 +1,7 @@
 package ua.olex.tv
 
+import android.annotation.SuppressLint
+import androidx.core.content.edit
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -20,6 +22,7 @@ internal class Secrets(ctx:Context) {
             generateKey()
         }
     }
+    @SuppressLint("UseKtx") // The durable commit result must be checked before saving a source.
     fun write(id:String,value:String){
         val cipher=Cipher.getInstance(TRANSFORM).apply{init(Cipher.ENCRYPT_MODE,key());updateAAD(id.toByteArray())}
         val encrypted=cipher.iv+cipher.doFinal(value.toByteArray())
@@ -34,6 +37,6 @@ internal class Secrets(ctx:Context) {
         }
         return cipher.doFinal(encrypted,12,encrypted.size-12).toString(Charsets.UTF_8)
     }
-    fun clear(id:String){prefs.edit().remove(id).apply()}
+    fun clear(id:String){prefs.edit { remove(id) }}
     companion object{private const val TRANSFORM="AES/GCM/NoPadding";private const val ALIAS="tv.credentials"}
 }

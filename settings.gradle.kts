@@ -16,3 +16,4 @@ file("apps").listFiles()?.filter { it.resolve("build.gradle.kts").isFile }?.sort
     include(":apps:" + it.name)
 }
 
+if (providers.gradleProperty("deviceChecks").orNull == "true") include(":benchmark")
