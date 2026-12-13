@@ -201,7 +201,7 @@ private val destinations=listOf("Home" to Glyph.HOME,"Movies" to Glyph.VIDEO,"Sh
                             val resume=if(tab==0 && filter==null) state.library.resume.take(5) else emptyList()
                             if(resume.isNotEmpty())item{GroupTitle("Continue watching")}
                             itemsIndexed(resume,key={_,e->"resume:"+e.id}){i,e->
-                                FamilyRow(RowPlace(i==0,i==resume.lastIndex),e.title,e.caption.ifBlank{null},onClick={play(e)})
+                                FamilyRow(RowPlace(i==0,i==resume.lastIndex),e.title,listOf(e.caption,state.library.marks[e.id]?.left.orEmpty()).filter(String::isNotEmpty).joinToString(" · ").ifBlank{null},onClick={play(e)})
                             }
                             if(groups.isNotEmpty() && tab==0)item{GroupTitle("Library")}
                             itemsIndexed(groups,key={_,g->g.first().id}){i,g->

@@ -18,6 +18,12 @@ data class Entry(val id:String,val source:String,val path:String,val title:Strin
 }
 data class Bookmark(val position:Long,val duration:Long,val watched:Boolean,val updated:Long) {
     val resume get()=if(watched) 0L else position.coerceIn(0,duration.coerceAtLeast(0))
+    /** What is left to watch, "30 min left" or "1 h 5 min left", rounded up; empty when the length is unknown. */
+    val left:String get(){
+        if(duration<=0)return ""
+        val minutes=(duration-resume+59_999)/60_000
+        return when{minutes<60->"$minutes min left";minutes%60==0L->"${minutes/60} h left";else->"${minutes/60} h ${minutes%60} min left"}
+    }
 }
 data class SubtitleFile(val uri:String,val name:String,val mime:String,val language:String?,val forced:Boolean)
 data class IndexSnapshot(val entries:List<Entry>,val captions:Map<String,List<SubtitleFile>> = emptyMap())

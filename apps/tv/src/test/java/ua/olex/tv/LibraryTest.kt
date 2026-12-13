@@ -41,4 +41,11 @@ class LibraryTest {
         assertTrue(Names.video("Title.MKV"))
         assertFalse(Names.video("Title.mkv.part"))
     }
+    @Test fun saysWhatIsLeftToWatch(){
+        assertEquals("30 min left",Bookmark(600_000,2_400_000,false,0).left)
+        assertEquals("1 min left",Bookmark(2_399_000,2_400_000,false,0).left)
+        assertEquals("1 h 5 min left",Bookmark(0,3_900_000,false,0).left)
+        assertEquals("2 h left",Bookmark(0,7_200_000,false,0).left)
+        assertEquals("",Bookmark(600_000,0,false,0).left)
+    }
 }
