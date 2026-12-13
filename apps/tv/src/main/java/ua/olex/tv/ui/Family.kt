@@ -188,10 +188,14 @@ internal fun SwitchRow(place: RowPlace, title: String, summary: String?, checked
 
 /**
  * A choice's own page, as Android Settings opens one (Screen timeout, Dark theme): the options as
- * radio rows in one group; picking one goes straight back.
+ * radio rows in one group; picking one goes straight back. With [glyphs] the rows are actions
+ * ("Mark watched"), not choices: each leads with its icon and no radio.
  */
 @Composable
-internal fun ChoicePage(title: String, options: List<String>, selected: Int, onDismiss: () -> Unit, footer: String? = null, onSelect: (Int) -> Unit) {
+internal fun ChoicePage(
+    title: String, options: List<String>, selected: Int, onDismiss: () -> Unit, footer: String? = null,
+    glyphs: List<Glyph>? = null, onSelect: (Int) -> Unit,
+) {
     val haptics = rememberHaptics()
     val body: @Composable () -> Unit = {
         Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxSize()) {
@@ -202,10 +206,10 @@ internal fun ChoicePage(title: String, options: List<String>, selected: Int, onD
                         modifier = Modifier.size(48.dp).semantics { contentDescription = "Back" }) { Symbol(Glyph.BACK) }
                     Text(title, style = MaterialTheme.typography.headlineSmall)
                 }
-                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(ROW_GAP_DP.dp)) {
+                Column(if (glyphs == null) Modifier.selectableGroup() else Modifier, verticalArrangement = Arrangement.spacedBy(ROW_GAP_DP.dp)) {
                     options.forEachIndexed { i, label ->
-                        FamilyRow(RowPlace(i == 0, i == options.lastIndex), label, null, selected = i == selected,
-                            leading = { RadioButton(selected = i == selected, onClick = null) }) {
+                        FamilyRow(RowPlace(i == 0, i == options.lastIndex), label, null, selected = (i == selected).takeIf { glyphs == null },
+                            leading = { glyphs?.getOrNull(i)?.let { Symbol(it) } ?: RadioButton(selected = i == selected, onClick = null) }) {
                             if (i != selected) { haptics.tick(); onSelect(i) }
                             onDismiss()
                         }

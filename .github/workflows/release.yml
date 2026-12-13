@@ -133,4 +133,4 @@ jobs:
           tag="tv-v$GITHUB_RUN_NUMBER"
           sha256sum -c SHA256SUMS
           gh release create "$tag" "tv-$GITHUB_RUN_NUMBER-arm64-v8a.apk" SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "TV $GITHUB_RUN_NUMBER" --notes "Signed with the owner key. Install or update through Obtainium (filter ^tv-v)."
+            --title "$tag" --notes "Signed with the owner key. Install or update through Obtainium (filter ^tv-v)."

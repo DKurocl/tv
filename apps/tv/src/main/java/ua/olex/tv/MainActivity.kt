@@ -132,7 +132,9 @@ private val destinations=listOf("Home" to Glyph.HOME,"Movies" to Glyph.VIDEO,"Sh
     }
     mark?.let { entry ->
         val watched=state.library.marks[entry.id]?.watched==true
-        ChoicePage(entry.title,listOf(if(watched) "Mark unwatched" else "Mark watched"),-1,{mark=null}) {vm.toggle(entry)}
+        // An episode names itself: Season 2 has an Episode 1 too.
+        ChoicePage(if(entry.episode!=null) "${entry.title}, ${entry.caption}" else entry.title,listOf(if(watched) "Mark unwatched" else "Mark watched"),-1,{mark=null},
+            glyphs=listOf(if(watched) Glyph.HISTORY else Glyph.CHECK)) {vm.toggle(entry)}
         return
     }
     val items=state.library.items
