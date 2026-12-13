@@ -100,6 +100,8 @@ class GalleryTest {
         compose.onNodeWithText("SMB share address").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Posters and descriptions").performClick()
+        // Whether a token is stored is read off the main thread; frame the page once it says so.
+        compose.waitUntil(5_000){compose.onAllNodesWithText("Not saved").fetchSemanticsNodes().size==ArtworkProvider.entries.size}
         frame(mode,"11-artwork-settings")
         compose.onNodeWithContentDescription("Back").performClick()
         compose.runOnIdle{vm.state.value=vm.state.value.copy(issues=listOf("Living room server: Source unavailable."))}

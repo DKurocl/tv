@@ -37,6 +37,8 @@ internal class Secrets(ctx:Context) {
         }
         return cipher.doFinal(encrypted,12,encrypted.size-12).toString(Charsets.UTF_8)
     }
+    /** Whether a value is stored, without decrypting it. */
+    fun has(id:String)=prefs.contains(id)
     fun clear(id:String){prefs.edit { remove(id) }}
     companion object{private const val TRANSFORM="AES/GCM/NoPadding";private const val ALIAS="tv.credentials"}
 }

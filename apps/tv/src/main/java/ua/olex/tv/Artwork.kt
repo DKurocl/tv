@@ -114,18 +114,24 @@ private object Artwork {
             AppHeader("Posters and descriptions",close)
             ArtworkProvider.entries.forEach{provider->key(provider){
                 var token by remember{mutableStateOf("")}
+                // The field never shows a stored token, so say whether there is one; null until read.
+                var saved by remember{mutableStateOf<Boolean?>(null)}
+                LaunchedEffect(provider){saved=withContext(Dispatchers.IO){Secrets(ctx).has(provider.secret)}}
                 GroupTitle(provider.name)
-                OutlinedTextField(token,{token=it},Modifier.fillMaxWidth(),label={Text("Access token")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+                OutlinedTextField(token,{token=it},Modifier.fillMaxWidth(),label={Text("Access token")},visualTransformation=PasswordVisualTransformation(),singleLine=true,
+                    supportingText=saved?.let{{Text(if(it) "Saved. A new token replaces it." else "Not saved")}})
                 Row{
                     TextButton(onClick={
                         val value=token.trim()
                         scope.launch{
-                            try{withContext(Dispatchers.IO){Secrets(ctx).write(provider.secret,value)};token="";note="${provider.name} token saved."}
+                            try{withContext(Dispatchers.IO){Secrets(ctx).write(provider.secret,value)};token="";saved=true;note="${provider.name} token saved."}
                             catch(e:CancellationException){throw e}
                             catch(_:Exception){note="Could not save the token."}
                         }
                     },enabled=token.isNotBlank()){Text("Save")}
-                    TextButton(onClick={Secrets(ctx).clear(provider.secret);token="";note="${provider.name} token removed."}){Text("Remove token")}
+                    TextButton(onClick={
+                        scope.launch{withContext(Dispatchers.IO){Secrets(ctx).clear(provider.secret)};token="";saved=false;note="${provider.name} token removed."}
+                    },enabled=saved==true){Text("Remove token")}
                 }
             }}
             note?.let{Text(it,Modifier.padding(vertical=8.dp))}
