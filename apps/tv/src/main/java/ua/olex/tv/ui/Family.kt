@@ -188,13 +188,15 @@ internal fun SwitchRow(place: RowPlace, title: String, summary: String?, checked
 
 /**
  * A choice's own page, as Android Settings opens one (Screen timeout, Dark theme): the options as
- * radio rows in one group; picking one goes straight back. With [glyphs] the rows are actions
+ * radio rows in one group; picking one only marks it and the page closes with Back, never by itself
+ * (FAMILY-STYLE). [closeOnPick] is for pages whose rows act rather than set: a speed or a chapter of
+ * what is playing, a step that opens the system picker. With [glyphs] the rows are actions
  * ("Mark watched"), not choices: each leads with its icon and no radio.
  */
 @Composable
 internal fun ChoicePage(
     title: String, options: List<String>, selected: Int, onDismiss: () -> Unit, footer: String? = null,
-    glyphs: List<Glyph>? = null, onSelect: (Int) -> Unit,
+    glyphs: List<Glyph>? = null, closeOnPick: Boolean = glyphs != null, onSelect: (Int) -> Unit,
 ) {
     val haptics = rememberHaptics()
     val body: @Composable () -> Unit = {
@@ -211,7 +213,7 @@ internal fun ChoicePage(
                         FamilyRow(RowPlace(i == 0, i == options.lastIndex), label, null, selected = (i == selected).takeIf { glyphs == null },
                             leading = { glyphs?.getOrNull(i)?.let { Symbol(it) } ?: RadioButton(selected = i == selected, onClick = null) }) {
                             if (i != selected) { haptics.tick(); onSelect(i) }
-                            onDismiss()
+                            if (closeOnPick) onDismiss()
                         }
                     }
                 }

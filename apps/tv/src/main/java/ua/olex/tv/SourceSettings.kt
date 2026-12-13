@@ -40,8 +40,8 @@ import ua.olex.tv.ui.*
         }
         return
     }
-    if(picker=="Library section"){
-        ChoicePage("Library section",listOf("Automatic")+Section.entries.map(Section::name),(type?.ordinal ?: -1)+1,{picker=null}){
+    if(picker=="Contents"){
+        ChoicePage("Contents",listOf("Automatic")+Section.entries.map(Section::name),(type?.ordinal ?: -1)+1,{picker=null}){
             type=Section.entries.getOrNull(it-1)
         }
         return
@@ -56,7 +56,7 @@ import ua.olex.tv.ui.*
             if(protocol!=Protocol.Jellyfin)OutlinedTextField(user,{user=it},Modifier.fillMaxWidth(),label={Text("Username (optional)")},singleLine=true)
             OutlinedTextField(password,{password=it},Modifier.fillMaxWidth(),label={Text(if(protocol==Protocol.Jellyfin) "API key" else "Password")},
                 singleLine=true,visualTransformation=PasswordVisualTransformation())
-            FamilyRow(RowPlace.Alone,"Library section",type?.name ?: "Automatic",onClick={picker="Library section"})
+            FamilyRow(RowPlace.Alone,"Contents",type?.name ?: "Automatic",onClick={picker="Contents"})
             error?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodyMedium)}
             Button(onClick={
                 val s=Server(protocol,address.trim(),user.trim(),password)

@@ -88,10 +88,8 @@ class MainActivity:ComponentActivity() {
         actions()
     }
 }
-private val destinations=listOf("Home" to Glyph.HOME,"Movies" to Glyph.VIDEO,"Shows" to Glyph.LIBRARY,"Anime" to Glyph.STAR)
 @Composable internal fun LibraryScreen(vm:LibraryModel,play:(Entry)->Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var playback by rememberSaveable { mutableStateOf(false) }
     var artwork by rememberSaveable { mutableStateOf(false) }
@@ -100,6 +98,7 @@ private val destinations=listOf("Home" to Glyph.HOME,"Movies" to Glyph.VIDEO,"Sh
     var folderSection by rememberSaveable { mutableStateOf<String?>(null) }
     var selection by rememberSaveable { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
+    var keyboard by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf<Source?>(null) }
     var mark by remember { mutableStateOf<Entry?>(null) }
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
@@ -111,15 +110,14 @@ private val destinations=listOf("Home" to Glyph.HOME,"Movies" to Glyph.VIDEO,"Sh
             selection!=null -> selection=null
             settings -> settings=false
             filter!=null -> filter=null
-            else -> tab=0
         }
     }
-    BackHandler(mark!=null || folder || selection!=null || settings || tab!=0 || filter!=null){if(mark!=null)mark=null else back()}
+    BackHandler(mark!=null || folder || selection!=null || settings || filter!=null){if(mark!=null)mark=null else back()}
     if(playback){PlaybackSettingsPage{playback=false};return}
     if(artwork){ArtworkKeys{artwork=false};return}
     if(network){SourceSettings({network=false}){server,label,section->vm.add(server,label,section);network=false};return}
     if(folder) {
-        ChoicePage("Folder contents",listOf("Automatic")+Section.entries.map(Section::name),-1,{folder=false}) {
+        ChoicePage("Folder contents",listOf("Automatic")+Section.entries.map(Section::name),-1,{folder=false},closeOnPick=true) {
             folderSection=Section.entries.getOrNull(it-1)?.name
             picker.launch(null)
         }
@@ -139,33 +137,23 @@ private val destinations=listOf("Home" to Glyph.HOME,"Movies" to Glyph.VIDEO,"Sh
     }
     val items=state.library.items
     val members=remember(items,selection){items.filter { it.id==selection || it.series==selection }}
-    val groups=remember(items,tab,filter) {
-        items.filter { (tab==0 || it.section==Section.entries[tab-1]) && (filter.isNullOrBlank() || it.title.contains(filter.orEmpty(),true)) }
-            .groupBy { if(it.section==Section.Movies) it.id else it.series }.values.toList()
+    // One library: movies, shows and anime together, A to Z. The type still shows in each row's line.
+    val groups=remember(items,filter) {
+        items.filter { filter.isNullOrBlank() || it.title.contains(filter.orEmpty(),true) }
+            .groupBy { if(it.section==Section.Movies) it.id else it.series }.values
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER){it.first().title})
     }
-    val page=when{settings->"Settings";members.isNotEmpty()->members.first().title;else->destinations[tab].first}
+    val page=when{settings->"Settings";members.isNotEmpty()->members.first().title;else->"Library"}
     val top=!settings && members.isEmpty()
-    Scaffold(containerColor=MaterialTheme.colorScheme.surfaceContainer,bottomBar={
-        if(top)NavigationBar { destinations.forEachIndexed { i,(label,icon) ->
-            NavigationBarItem(tab==i,{tab=i;filter=null},{Symbol(icon,filled=tab==i)},label={Text(label)})
-        } }
-    }){padding->
+    Scaffold(containerColor=MaterialTheme.colorScheme.surfaceContainer){padding->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp)){
             AppHeader(page,if(!top) ::back else null) {
-                if(top && items.isNotEmpty())RoundAction("Search library",Glyph.SEARCH){filter=if(filter==null) "" else null}
-                if(tab==0 && top)RoundAction("Settings",Glyph.SETTINGS){settings=true;selection=null}
+                if(top)RoundAction("Settings",Glyph.SETTINGS){settings=true;selection=null}
             }
-            if (filter != null && top) {
-                OutlinedTextField(
-                    value = filter.orEmpty(),
-                    onValueChange = { filter = it },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    label = { Text("Search library") },
-                    shape = MaterialTheme.shapes.extraLarge,
-                    singleLine = true,
-                )
-            }
-            key(page,settings,selection,tab){
+            if(top && items.isNotEmpty())DirectorySearch("Search library",filter.orEmpty(),filter!=null,{filter=it},
+                onOpen={filter="";keyboard=true},onClose={filter=null},Modifier.padding(bottom=12.dp),
+                requestKeyboard=keyboard,onKeyboardRequested={keyboard=false})
+            key(page,settings,selection){
                 LazyColumn(Modifier.fillMaxSize().semantics { contentDescription="Library contents" },contentPadding=PaddingValues(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
                     if(state.busy)item{ LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical=10.dp)) }
                     items(state.issues){Text(it,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(vertical=6.dp))}
@@ -198,15 +186,15 @@ private val destinations=listOf("Home" to Glyph.HOME,"Movies" to Glyph.VIDEO,"Sh
                             }
                         }
                         else->{
-                            val resume=if(tab==0 && filter==null) state.library.resume.take(5) else emptyList()
+                            val resume=if(filter==null) state.library.resume.take(5) else emptyList()
                             if(resume.isNotEmpty())item{GroupTitle("Continue watching")}
                             itemsIndexed(resume,key={_,e->"resume:"+e.id}){i,e->
                                 FamilyRow(RowPlace(i==0,i==resume.lastIndex),e.title,listOf(e.caption,state.library.marks[e.id]?.left.orEmpty()).filter(String::isNotEmpty).joinToString(" · ").ifBlank{null},onClick={play(e)})
                             }
-                            if(groups.isNotEmpty() && tab==0)item{GroupTitle("Library")}
+                            if(groups.isNotEmpty() && filter==null)item{GroupTitle("All titles")}
                             itemsIndexed(groups,key={_,g->g.first().id}){i,g->
                                 val e=g.first()
-                                FamilyRow(RowPlace(i==0,i==groups.lastIndex),e.title,if(e.section==Section.Movies) e.year?.toString() else if(g.size==1) "1 episode" else "${g.size} episodes",
+                                FamilyRow(RowPlace(i==0,i==groups.lastIndex),e.title,titleLine(g,state.library.marks),
                                     leading={LocalFrame(e.id,1000,Modifier.size(60.dp,42.dp))},onClick={selection=if(e.section==Section.Movies) e.id else e.series})
                             }
                             if(groups.isEmpty() && !state.busy)item {
@@ -219,4 +207,13 @@ private val destinations=listOf("Home" to Glyph.HOME,"Movies" to Glyph.VIDEO,"Sh
             }
         }
     }
+}
+
+/** A library row's one line: a movie's year, a show's episode count, and how much of it is watched. */
+internal fun titleLine(group:List<Entry>,marks:Map<String,Bookmark>):String {
+    val first=group.first()
+    val watched=group.count { marks[it.id]?.watched==true }
+    if(first.section==Section.Movies) return listOfNotNull(first.year?.toString() ?: "Movie","Watched".takeIf { watched>0 }).joinToString(" · ")
+    val episodes=if(group.size==1) "1 episode" else "${group.size} episodes"
+    return when(watched){0->episodes;group.size->"$episodes · All watched";else->"$episodes · $watched watched"}
 }

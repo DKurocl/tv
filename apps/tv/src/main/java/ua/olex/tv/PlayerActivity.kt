@@ -324,9 +324,9 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
             when(page){
                 "Speed"->{
                     val speeds=listOf(.5f,.75f,1f,1.25f,1.5f,2f)
-                    ChoicePage(page,speeds.map{"$it x"},speeds.indexOf(p.playbackParameters.speed),close){p.setPlaybackSpeed(speeds[it])}
+                    ChoicePage(page,speeds.map{"$it x"},speeds.indexOf(p.playbackParameters.speed),close,closeOnPick=true){p.setPlaybackSpeed(speeds[it])}
                 }
-                "Chapters"->ChoicePage(page,chapters.map(Marker::name),chapters.indexOfLast{it.start<=p.currentPosition},close){i->chapters.getOrNull(i)?.let{p.seekTo(it.start)}}
+                "Chapters"->ChoicePage(page,chapters.map(Marker::name),chapters.indexOfLast{it.start<=p.currentPosition},close,closeOnPick=true){i->chapters.getOrNull(i)?.let{p.seekTo(it.start)}}
                 else->{
                     val type=if(page=="Audio") C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
                     val choices=groups.groups.filter{it.type==type}.flatMap{g->(0 until g.length).filter{g.isTrackSupported(it)}.map{g to it}}
@@ -334,7 +334,7 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
                     val labels=choices.mapIndexed{i,(g,t)->g.getTrackFormat(t).let{ listOfNotNull(it.label,it.language).distinct().joinToString(" · ").ifBlank{"Track ${i+1}"} }}
                     val active=choices.indexOfFirst{(g,i)->g.isTrackSelected(i)}
                     ChoicePage(page,if(subtitles) listOf("Off")+labels else labels,if(subtitles) active+1 else active,close,
-                        if(labels.isEmpty()) "No tracks available." else null){
+                        if(labels.isEmpty()) "No tracks available." else null,closeOnPick=true){
                         val choice=choices.getOrNull(it-if(subtitles) 1 else 0)
                         s.select(type,choice?.first,choice?.second ?: 0)
                     }
