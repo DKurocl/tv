@@ -1,10 +1,13 @@
 package ua.olex.tv
 
 import android.graphics.Bitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.core.view.drawToBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,12 +27,11 @@ import java.io.File
 @Config(sdk=[37],qualifiers="w393dp-h873dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class GalleryTest {
-    @get:Rule val compose=createComposeRule()
+    @get:Rule val compose=createAndroidComposeRule<ComponentActivity>()
 
     private fun frame(mode:String,name:String) {
         val root=File(requireNotNull(System.getProperty("tv.gallery.dir")),mode).apply{mkdirs()}
-        val image=compose.onRoot().captureToImage().asAndroidBitmap()
-        require(image.width>0 && image.height>0)
+        val image=galleryBitmap(compose)
         File(root,"$name.png").outputStream().use{check(image.compress(Bitmap.CompressFormat.PNG,100,it))}
     }
 
@@ -190,4 +192,15 @@ class GalleryTest {
         compose.runOnIdle{vm.state.value=Shelf(busy=true)}
         frame(mode,"21-library-loading")
     }
+}
+
+/** Draw the laid-out content directly. PixelCopy can still see the initial blank window on Robolectric. */
+@OptIn(ExperimentalTestApi::class)
+internal fun galleryBitmap(rule:AndroidComposeTestRule<*,ComponentActivity>):Bitmap {
+    val image=rule.runOnIdle { rule.activity.findViewById<View>(android.R.id.content).drawToBitmap() }
+    val background=image.getPixel(0,0)
+    check((0 until image.height step 8).any { y ->
+        (0 until image.width step 8).any { x -> image.getPixel(x,y)!=background }
+    }){"The window has not drawn any content"}
+    return image
 }

@@ -12,9 +12,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,7 +30,7 @@ import java.io.File
 @Config(sdk=[37],qualifiers="w873dp-h393dp-land-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PlayerGalleryTest {
-    @get:Rule val compose=createComposeRule()
+    @get:Rule val compose=createAndroidComposeRule<ComponentActivity>()
     @Test @Config(qualifiers="+notnight") fun light()=render("light")
     @Test @Config(qualifiers="+night") fun dark()=render("dark")
     @Test @Config(qualifiers="+night") fun largeDark()=render("dark-200",2f)
@@ -72,7 +72,7 @@ class PlayerGalleryTest {
 
     private fun capture(mode: String, name: String) {
         val dir = File(requireNotNull(System.getProperty("tv.gallery.dir")), mode).apply { mkdirs() }
-        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val image = galleryBitmap(compose)
         File(dir, "$name.png").outputStream().use {
             check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
