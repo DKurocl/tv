@@ -64,7 +64,9 @@ jobs:
 
   sign_candidate:
     needs: verification
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/watching' && github.actor == github.repository_owner)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -114,7 +116,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    # Every candidate that is signed with the owner key is published, so Obtainium can install it (filter ^tv-v).
+    # Only main publishes to Obtainium. Manual branch builds stay in Actions artifacts.
     needs: sign_candidate
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
