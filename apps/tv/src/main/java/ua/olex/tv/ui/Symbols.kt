@@ -32,6 +32,8 @@ import ua.olex.tv.R
  * The family kit's Material Symbols Outlined subset supports FILL and wght.
  */
 enum class Glyph(val codepoint: Int) {
+    UNLOCK(0xE898), ZOOM_IN(0xE8FF), ZOOM_OUT(0xE900), PALETTE(0xE40A), SUBTITLES(0xE048),
+    AUDIO(0xE050), LIGHT(0xE3AB), SPEED(0xE9E4), FAST(0xE01F), CHAPTERS(0xE8EF),
     MOVIE(0xE404), TV(0xE63B), PAUSE(0xE034), REPLAY_10(0xE059), FORWARD_10(0xE056), CAST(0xE307),
     PLAY(0xE037), SHUFFLE(0xE043),
     QUEUE(0xE03D), MORE(0xE5D4), SEARCH(0xEF7A), CLOSE(0xE5CD), COLLAPSE(0xE5CF), BACK(0xE5C4), NOTE(0xE405),

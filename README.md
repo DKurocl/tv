@@ -20,7 +20,15 @@ Star a movie or a series to keep it in Watchlist. Unfinished includes titles wit
 Continue watching shows one entry per title. After an episode ends, the next available unwatched episode replaces it. The same order applies to the home widget, Quick Settings and the five-second countdown. The player moon button sets a session timer or stops autoplay at the end of this video.
 
 The app indexes folders explicitly selected through Android's document picker. Locally indexed files can include matching ASS, SSA, SRT and WebVTT sidecars. When the sending app supplies a temporary content grant, a file can be reopened through that app if the grant expires.
-Cached video previews use a platform hardware decoder with a bounded decode window. They are generated only for local SDR frames the decoder can expose to the preview pipeline.
+Open video picks one document. Adding a source indexes that source. Refresh sources checks all configured locations on demand. Returning to the library reads the local catalog without walking network shares.
+
+## Playback
+
+Double tap either side to skip ten seconds, drag sideways to seek on release, or hold for temporary 2× playback. Swipe vertically on the left for brightness or on the right for volume. Pinch to fit or fill. Lock hides the transport controls until you unlock or press Back.
+
+Each video starts in Original with no app video effect. For local SDR playback, Picture offers Cinema, Anime, Clarity, Shadows and Night. Each remembers its strength. Before and After compare the filter in the same shader. Crossing between Original and a filter reopens the decoder at the current position, which can briefly interrupt playback. Returning to Original removes the effect graph. Battery Saver, moderate thermal pressure, picture in picture and external displays also return to Original. Playback info shows a snapshot of the decoder, display rate and frame counters.
+
+Cached video previews use a platform hardware decoder with a bounded decode window. They are generated only for local SDR frames up to 1080p that the decoder can expose to the preview pipeline. Timeline previews require paused playback.
 
 SMB uses signed SMB2/3 with NTLM authentication. WebDAV and Jellyfin use HTTPS with platform certificate validation. HTTP-based videos require byte-range support. Jellyfin uses direct streaming. Cast uses the default receiver and therefore depends on the receiver's supported codecs and containers. The phone does not transcode video for a receiver.
 

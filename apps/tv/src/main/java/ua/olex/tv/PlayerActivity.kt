@@ -32,6 +32,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.*
 import androidx.media3.extractor.metadata.Chapter
@@ -48,7 +51,6 @@ import kotlin.math.roundToInt
 class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
     private lateinit var phone:PlayerView
     private lateinit var panel:ComposeView
-    private val cadence=DisplayCadence()
     private val preferences by lazy { PlaybackSettings(this) }
     private val displays by lazy { getSystemService(DisplayManager::class.java) }
     private var presentation:Presentation?=null
@@ -59,6 +61,15 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
     private var pip by mutableStateOf(false)
     private var show by mutableStateOf(true)
     private var menu by mutableStateOf<String?>(null)
+    private var locked by mutableStateOf(false)
+    private var zoomed by mutableStateOf(false)
+    private var hint by mutableStateOf<String?>(null)
+    private val clearHint=Runnable{hint=null}
+    private var normalSpeed:Float?=null
+    private val rebind:()->Unit={
+        endBoost()
+        service?.let{observe(it.player);routeDisplay(force=true)}
+    }
     private var status by mutableStateOf<String?>(null)
     private var actuallyPlaying by mutableStateOf(false)
     private var remote by mutableStateOf(false)
@@ -81,6 +92,7 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         override fun onServiceConnected(name:ComponentName,binder:IBinder){
             val s=(binder as Playback.Access).playback
             service=s
+            s.onPlayerChanged=rebind
             observe(s.player)
             routeDisplay(force=true)
             s.open(intent.dataString,null,::fail)
@@ -105,19 +117,37 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
             title=p.mediaMetadata.title?.toString().orEmpty()
             actuallyPlaying=p.isPlaying
             remote=p.deviceInfo.playbackType==DeviceInfo.PLAYBACK_TYPE_REMOTE
-            phone.keepScreenOn=actuallyPlaying && !remote
+            phone.keepScreenOn=actuallyPlaying && !remote && !attached
             television?.keepScreenOn=actuallyPlaying
-            updatePip()
-            updateCadence()
-            if(events.contains(Player.EVENT_IS_PLAYING_CHANGED) || events.contains(Player.EVENT_DEVICE_INFO_CHANGED))reveal()
-            if(events.contains(Player.EVENT_POSITION_DISCONTINUITY) || events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) ||
-                events.contains(Player.EVENT_TIMELINE_CHANGED) || events.contains(Player.EVENT_PLAYBACK_PARAMETERS_CHANGED))revision++
+            if(events.containsAny(Player.EVENT_IS_PLAYING_CHANGED,Player.EVENT_DEVICE_INFO_CHANGED)){
+                if(remote)locked=false
+                updatePip()
+                reveal()
+            }
+            if(events.containsAny(Player.EVENT_POSITION_DISCONTINUITY,Player.EVENT_PLAYBACK_STATE_CHANGED,
+                Player.EVENT_TIMELINE_CHANGED,Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,Player.EVENT_TRACKS_CHANGED,
+                Player.EVENT_VIDEO_SIZE_CHANGED,Player.EVENT_RENDERED_FIRST_FRAME))revision++
             if(events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)){
                 cancelNext()
-                if(p.playbackState==Player.STATE_ENDED && p.playWhenReady)startNext()
+                if(p.playbackState==Player.STATE_ENDED){
+                    locked=false
+                    menu=null
+                    if(p.playWhenReady)startNext()
+                }
             }
             if(!p.playWhenReady)cancelNext()
             if(events.contains(Player.EVENT_PLAYER_ERROR))p.playerError?.let{ error->
+                val s=service
+                if(s!=null && !s.picture.direct && (error.errorCode==PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED ||
+                    error.errorCode==PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED)){
+                    panel.post{
+                        if(player===p && !isDestroyed){
+                            s.setPicture(Picture())
+                            fail("Picture effects unavailable. Restored original video.")
+                        }
+                    }
+                    return
+                }
                 fail(when(error.errorCode){
                     PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
                     PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES->"This video requires an unsupported hardware decoder."
@@ -142,14 +172,20 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         volumeControlStream=AudioManager.STREAM_MUSIC
         phone=PlayerView(this).apply{useController=false}
         panel=ComposeView(this).apply{
-            setContent { AppTheme { PowerAware {
+            setContent { AppTheme(cinema=true) { PowerAware {
                 val skip=LocalPowerSave.current || pip
+                val s=player?.let{service}
+                LaunchedEffect(s,skip,attached,s?.picture){
+                    if((skip || attached) && s!=null && !s.picture.direct)s.setPicture(Picture())
+                }
+                BackHandler(locked){locked=false;reveal()}
                 val motion=MaterialTheme.motionScheme
                 AnimatedVisibility(
                     visible=show,
                     enter=fadeIn(if(skip)snap() else motion.defaultEffectsSpec()),
                     exit=fadeOut(if(skip)snap() else motion.fastEffectsSpec()),
                 ){Controls()}
+                if(!pip)hint?.let{GestureHint(it)}
             } } }
         }
         setContentView(FrameLayout(this).apply{addView(phone);addView(panel)})
@@ -160,6 +196,7 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
     }
     override fun onStart(){super.onStart();displays.registerDisplayListener(this,null);routeDisplay()}
     override fun onStop(){
+        endBoost()
         displays.unregisterDisplayListener(this)
         cancelNext()
         if(!isChangingConfigurations && !remote && !pip)player?.pause()
@@ -168,7 +205,8 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
     }
     override fun onDestroy(){
         panel.removeCallbacks(hide)
-        cadence.route(null,null)
+        panel.removeCallbacks(clearHint)
+        if(service?.onPlayerChanged===rebind)service?.onPlayerChanged=null
         player?.removeListener(listener)
         phone.player=null;television?.player=null;presentation?.dismiss()
         if(bound)unbindService(connection)
@@ -189,7 +227,6 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         val s=service ?: return
         val display=displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull()
         if(!force && display?.displayId==presentation?.display?.displayId)return
-        cadence.route(null,null)
         television?.player=null;presentation?.dismiss();television=null;presentation=null
         phone.player=null
         phone.subtitleView?.let{v->
@@ -203,22 +240,16 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
             catch(_:WindowManager.InvalidDisplayException){dest.dismiss();fail("The external display is no longer available.")}
         }
         attached=television!=null
+        if(attached){locked=false;phone.keepScreenOn=false}
         val video=television ?: phone
         video.apply{
             player=s.player
+            resizeMode=if(zoomed)AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
             subtitleView?.withAssSupport(s.subs)
             keepScreenOn=actuallyPlaying && !remote
         }
-        cadence.route(video.videoSurfaceView as? SurfaceView,presentation?.window ?: window)
         updatePip()
-        updateCadence()
         reveal()
-    }
-    private fun updateCadence() {
-        val p=player ?: return
-        val format=service?.local?.videoFormat
-        val fps=format?.frameRate ?: 0f
-        cadence.update(fps,p.playbackParameters.speed,actuallyPlaying && !remote)
     }
     private fun cancelNext(){countdown?.cancel();countdown=null;nextUp=0;upcoming=null}
     private fun playNext(){
@@ -232,8 +263,7 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         val current=service?.current ?: return
         countdown=lifecycleScope.launch {
             upcoming=withContext(Dispatchers.IO){
-                val library=(application as TVApp).db.all()
-                next(current,library.items,library.marks)
+                (application as TVApp).db.following(current)
             } ?: return@launch
             menu=null
             reveal()
@@ -248,9 +278,10 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         panel.removeCallbacks(hide)
         if(show && actuallyPlaying)panel.postDelayed(hide,4000)
     }
-    private fun fail(message:String){status=message;reveal()}
+    private fun fail(message:String){locked=false;menu=null;status=message;reveal()}
     private fun connect(){
         val s=service ?: return
+        endBoost()
         fail("Finding Cast devices...")
         val task=runCatching{CastContext.getSharedInstance(this,Dispatchers.IO.asExecutor())}.getOrElse{fail("Cast unavailable.");return}
         task.addOnCompleteListener(this){
@@ -273,6 +304,7 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
     }
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode:Boolean,newConfig:Configuration){
         super.onPictureInPictureModeChanged(isInPictureInPictureMode,newConfig)
+        endBoost()
         pip=isInPictureInPictureMode
         menu=null
         reveal()
@@ -282,6 +314,23 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         if(p.isCurrentMediaItemSeekable)p.seekTo((p.currentPosition+offset).coerceIn(0,p.duration.takeIf{it>0} ?: Long.MAX_VALUE))
         reveal()
     }
+    private fun feedback(text:String){
+        hint=text
+        panel.removeCallbacks(clearHint)
+        panel.postDelayed(clearHint,950)
+    }
+    private fun zoom(fill:Boolean){
+        if(fill==zoomed)return
+        zoomed=fill
+        phone.resizeMode=if(fill)AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+        feedback(if(fill)"Fill screen" else "Fit to screen")
+    }
+    private fun endBoost(){
+        val speed=normalSpeed ?: return
+        normalSpeed=null
+        player?.setPlaybackSpeed(speed)
+        hint=null
+    }
     @SuppressLint("ClickableViewAccessibility") // GestureDetector calls performClick for a confirmed tap.
     private fun gestures(){
         phone.setOnClickListener {
@@ -289,63 +338,126 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         }
         phone.contentDescription="Video. Tap for controls."
         val audio=getSystemService(AudioManager::class.java)
-        var zoom=1f
+        var span=1f
+        var multi=false
         val scale=ScaleGestureDetector(this,object:ScaleGestureDetector.SimpleOnScaleGestureListener(){
+            override fun onScaleBegin(detector:ScaleGestureDetector):Boolean{span=1f;return true}
             override fun onScale(detector:ScaleGestureDetector):Boolean{
-                zoom=(zoom*detector.scaleFactor).coerceIn(.75f,1.5f)
-                (television ?: phone).resizeMode=if(zoom>1.05f) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                span*=detector.scaleFactor
+                if(span>1.08f || span<.92f)zoom(span>1f)
                 return true
             }
-        })
-        var brightness=.5f
-        var volume=0
+        }).apply{isQuickScaleEnabled=false}
+        var brightness:Float?=null
+        var volume:Int?=null
+        var maxVolume=0
+        var lastVolume=0
+        var horizontal:Boolean?=null
+        var origin=0L
+        var target:Long?=null
+        fun enabled()=!locked && !remote && !attached && !pip && status==null && menu==null && nextUp==0
         val touch=GestureDetector(this,object:GestureDetector.SimpleOnGestureListener(){
             override fun onDown(e:MotionEvent):Boolean{
-                brightness=window.attributes.screenBrightness.takeIf{it>=0} ?:
-                    android.provider.Settings.System.getInt(contentResolver,android.provider.Settings.System.SCREEN_BRIGHTNESS,128).div(255f)
-                volume=audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                brightness=null;volume=null;horizontal=null;target=null;multi=false
                 return true
             }
-            override fun onSingleTapConfirmed(e:MotionEvent):Boolean{
-                return phone.performClick()
+            override fun onSingleTapConfirmed(e:MotionEvent)=phone.performClick()
+            override fun onDoubleTap(e:MotionEvent):Boolean{
+                if(enabled() && player?.isCurrentMediaItemSeekable==true){
+                    val forward=e.x>=phone.width/2
+                    seek(if(forward)10000 else -10000)
+                    feedback(if(forward)"+10 s" else "-10 s")
+                }
+                return true
             }
-            override fun onDoubleTap(e:MotionEvent):Boolean{seek(if(e.x<phone.width/2) -10000 else 10000);return true}
+            override fun onLongPress(e:MotionEvent){
+                val p=player ?: return
+                if(!enabled() || multi || !p.isPlaying || !preferences.holdToSpeed || p.playbackParameters.speed>=2f)return
+                normalSpeed=p.playbackParameters.speed
+                p.setPlaybackSpeed(2f)
+                phone.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                panel.removeCallbacks(clearHint)
+                hint="2×"
+            }
             override fun onScroll(first:MotionEvent?,last:MotionEvent,dx:Float,dy:Float):Boolean{
-                if(first==null || scale.isInProgress || last.pointerCount>1 || abs(first.x-last.x)>abs(first.y-last.y))return false
+                val p=player ?: return false
+                if(!enabled() || first==null || multi || normalSpeed!=null)return false
+                val distance=last.x-first.x
+                if(horizontal==null){
+                    horizontal=abs(distance)>abs(first.y-last.y)
+                    origin=p.currentPosition
+                }
+                if(horizontal==true){
+                    if(!p.isCurrentMediaItemSeekable || p.duration<=0)return false
+                    val fraction=distance/phone.width.coerceAtLeast(1)
+                    val pos=(origin+(fraction*minOf(p.duration,120000L)).toLong()).coerceIn(0,p.duration)
+                    target=pos
+                    feedback(clock(pos))
+                    return true
+                }
+                if(!preferences.verticalGestures)return false
                 val amount=(first.y-last.y)/phone.height.coerceAtLeast(1)
-                if(first.x<phone.width/2)window.attributes=window.attributes.apply{screenBrightness=(brightness+amount).coerceIn(.01f,1f)}
-                else {
-                    val max=audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    val value=(volume+max*amount).roundToInt().coerceIn(0,max)
-                    if(value!=audio.getStreamVolume(AudioManager.STREAM_MUSIC))audio.setStreamVolume(AudioManager.STREAM_MUSIC,value,0)
+                if(first.x<phone.width/2){
+                    val base=brightness ?: (window.attributes.screenBrightness.takeIf{it>=0} ?:
+                        android.provider.Settings.System.getInt(contentResolver,android.provider.Settings.System.SCREEN_BRIGHTNESS,128)/255f)
+                    brightness=base
+                    val level=(base+amount).coerceIn(.01f,1f)
+                    window.attributes=window.attributes.apply{screenBrightness=level}
+                    feedback("Brightness  ${(level*100).roundToInt()}%")
+                }else{
+                    if(volume==null){
+                        maxVolume=audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                        lastVolume=audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        volume=lastVolume
+                    }
+                    val value=((volume ?: 0)+maxVolume*amount).roundToInt().coerceIn(0,maxVolume)
+                    if(value!=lastVolume){
+                        audio.setStreamVolume(AudioManager.STREAM_MUSIC,value,0)
+                        lastVolume=value
+                    }
+                    feedback("Volume  $value / $maxVolume")
                 }
                 return true
             }
         })
-        phone.setOnTouchListener{_,event->scale.onTouchEvent(event);touch.onTouchEvent(event);true}
+        phone.setOnTouchListener{_,event->
+            if(event.pointerCount>1){multi=true;target=null;endBoost()}
+            if(enabled())scale.onTouchEvent(event)
+            touch.onTouchEvent(event)
+            if(event.actionMasked==MotionEvent.ACTION_UP || event.actionMasked==MotionEvent.ACTION_CANCEL){
+                if(event.actionMasked==MotionEvent.ACTION_UP && enabled())target?.let {player?.seekTo(it);reveal()}
+                target=null
+                endBoost()
+            }
+            true
+        }
     }
     @Composable private fun Controls(){
         val p=player
         val s=service
         val page=menu
+        val playbackState=revision.let { p?.playbackState }
         BackHandler(page!=null){menu=null;reveal()}
         if(page!=null && p!=null && s!=null){
             val close={menu=null;reveal()}
             when(page){
+                "Picture"->PictureDrawer(s.picture,pictureLimit(s.local.videoFormat,LocalPowerSave.current,remote,attached),close,s::compare){s.setPicture(it)}
+                "Playback info"->InfoDrawer(if(remote)listOf("Output" to "Cast receiver")
+                    else playbackInfo(s.local,s.decoder,phone.display?.refreshRate ?: 0f,s.picture.look,LocalPowerSave.current),close)
                 "Sleep timer"->SleepPage(s.sleep,close)
                 "Speed"->{
-                    val speeds=listOf(.5f,.75f,1f,1.25f,1.5f,2f)
-                    ChoicePage(page,speeds.map{"$it x"},speeds.indexOf(p.playbackParameters.speed),close,closeOnPick=true){p.setPlaybackSpeed(speeds[it])}
+                    val speeds=listOf(.5f,.75f,1f,1.1f,1.25f,1.5f,1.75f,2f)
+                    PlayerChoices(page,speeds.map{"$it x"},speeds.indexOf(p.playbackParameters.speed),close){p.setPlaybackSpeed(speeds[it])}
                 }
-                "Chapters"->ChoicePage(page,chapters.map(Marker::name),chapters.indexOfLast{it.start<=p.currentPosition},close,closeOnPick=true){i->chapters.getOrNull(i)?.let{p.seekTo(it.start)}}
+                "Chapters"->PlayerChoices(page,chapters.map{"${clock(it.start)}  ·  ${it.name}"},chapters.indexOfLast{it.start<=p.currentPosition},close){i->chapters.getOrNull(i)?.let{p.seekTo(it.start)}}
                 else->{
                     val type=if(page=="Audio") C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
                     val choices=groups.groups.filter{it.type==type}.flatMap{g->(0 until g.length).filter{g.isTrackSupported(it)}.map{g to it}}
                     val subtitles=type==C.TRACK_TYPE_TEXT
-                    val labels=choices.mapIndexed{i,(g,t)->g.getTrackFormat(t).let{ listOfNotNull(it.label,it.language).distinct().joinToString(" · ").ifBlank{"Track ${i+1}"} }}
+                    val labels=choices.mapIndexed{i,(g,t)->g.getTrackFormat(t).trackLabel(i)}
                     val active=choices.indexOfFirst{(g,i)->g.isTrackSelected(i)}
-                    ChoicePage(page,if(subtitles) listOf("Off")+labels else labels,if(subtitles) active+1 else active,close,
-                        if(labels.isEmpty()) "No tracks available." else null,closeOnPick=true){
+                    PlayerChoices(page,if(subtitles) listOf("Off")+labels else labels,if(subtitles) active+1 else active,close,
+                        if(labels.isEmpty()) "No tracks available." else null){
                         val choice=choices.getOrNull(it-if(subtitles) 1 else 0)
                         s.select(type,choice?.first,choice?.second ?: 0)
                     }
@@ -353,11 +465,11 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
             }
             return
         }
-        val playbackState=revision.let { p?.playbackState }
         PlayerPanel(
             PlayerPanelState(title,p!=null,actuallyPlaying,p?.isCurrentMediaItemSeekable==true,remote,attached,
                 playbackState==Player.STATE_BUFFERING || p?.currentMediaItem==null,nextUp,status,chapters.isNotEmpty(),p?.playbackParameters?.speed ?: 1f,
-                upcoming?.caption.orEmpty(),s?.sleep?.let { sleepLabel(it) },playbackState==Player.STATE_ENDED),
+                upcoming?.caption.orEmpty(),s?.sleep?.let { sleepLabel(it) },playbackState==Player.STATE_ENDED,
+                if(remote)"" else s?.local?.videoFormat?.streamLabel().orEmpty(),s?.picture?.look ?: Look.Original,zoomed,locked),
             back=::finish,dismiss={status=null;reveal()},toggle={
                 if(p?.isPlaying==true)p.pause()
                 else if(p!=null){
@@ -366,7 +478,14 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
                     p.play()
                 }
                 reveal()
-            },seek=::seek,openPage={menu=it},pip=::startPip,cast={
+            },seek=::seek,openPage={action->
+                when(action){
+                    "Lock"->{locked=true;reveal()}
+                    "Unlock"->{locked=false;reveal()}
+                    "Zoom"->{zoom(!zoomed);reveal()}
+                    else->menu=action
+                }
+            },pip=::startPip,cast={
                 if(checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK)==PackageManager.PERMISSION_GRANTED)connect()
                 else permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
             },cancelNext=::cancelNext,playNext=::playNext,
@@ -389,7 +508,12 @@ internal fun markers(t:Tracks,extra:Metadata?):List<Marker> =
     var elapsed by remember(p){mutableLongStateOf(p.currentPosition)}
     var drag by remember(p){mutableStateOf<Float?>(null)}
     val duration=p.duration
-    LaunchedEffect(p,playing,revision){do{elapsed=p.currentPosition;if(playing)delay(500)}while(playing)}
+    val lifecycle=LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle,p,playing,revision,drag!=null){
+        if(drag==null)lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+            do{elapsed=p.currentPosition;if(playing)delay(500)}while(playing)
+        }
+    }
     if(duration<=0)return
     val i=chapters.indexOfLast{it.start<=elapsed}
     chapters.getOrNull(i)?.let{c->
@@ -399,7 +523,7 @@ internal fun markers(t:Tracks,extra:Metadata?):List<Marker> =
     }
     val preview=drag
     val id=p.currentMediaItem?.mediaId
-    if(preview!=null && id!=null && p.deviceInfo.playbackType==DeviceInfo.PLAYBACK_TYPE_LOCAL)
+    if(!p.playWhenReady && preview!=null && id!=null && p.deviceInfo.playbackType==DeviceInfo.PLAYBACK_TYPE_LOCAL)
         LocalFrame(id,(preview.toLong()/5000)*5000,Modifier.size(144.dp,80.dp))
     ScrubBar(drag?.toLong() ?: elapsed,duration,p.isCurrentMediaItemSeekable,
         onDrag={drag=it;touch()},committed={drag?.let{p.seekTo(it.toLong())};drag=null;touch()})

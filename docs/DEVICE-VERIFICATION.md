@@ -29,6 +29,9 @@ UI jank from `dumpsys gfxinfo` and dropped video frames are separate measurement
 - Play one H.264, HEVC, VP9 and AV1 example. Verify a rejected codec, HDR output, alternate audio, in-container ASS styles and fonts, and local ASS sidecars. Compare styled subtitles enabled and disabled on the same clip.
 - Exercise seek gestures, chapter actions, next-episode cancellation, track memory, pause versus screen lock, PiP, predictive back and large text.
 - Verify Cast load, pause, seek and return to phone on a supported receiver. Verify a USB-C external display and unplug it during playback.
+- Compare the same SDR clip at fixed brightness in Original, Anime and Clarity. Record frame drops, battery drain and thermal status for each run. Verify that HDR and Dolby Vision stay in Original.
+- Switch between profiles while paused and playing. Verify position, speed, selected audio and subtitles across the transition. Use Before and After, then check that Battery Saver and picture in picture restore Original.
+- Cancel Cast selection and verify local picture controls. Check lock, hold for 2×, pinch, drag cancellation and volume limits on the device.
 - Add and use the launcher widget and Quick Settings tile. Check the idle trace after ending playback.
 - Review generated light and dark screens and check TalkBack on the handset. Do not infer playback, profiling or actual hardware rendering from the Robolectric gallery.
 

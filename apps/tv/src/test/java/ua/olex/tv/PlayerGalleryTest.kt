@@ -22,7 +22,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ua.olex.tv.ui.AppTheme
-import ua.olex.tv.ui.ChoicePage
 import java.io.File
 
 @OptIn(ExperimentalTestApi::class)
@@ -56,9 +55,9 @@ class PlayerGalleryTest {
         val page = mutableStateOf(fixtures.first())
         var selected = -1
         compose.setContent {
-            AppTheme {
+            AppTheme(cinema=true) {
                 val fixture = page.value
-                ChoicePage(fixture.title, fixture.options, fixture.selected, {}) { selected = it }
+                PlayerChoices(fixture.title, fixture.options, fixture.selected, {}) { selected = it }
             }
         }
         for (fixture in fixtures) {
@@ -79,20 +78,27 @@ class PlayerGalleryTest {
     }
 
     private fun render(mode:String,scale:Float=1f){
-        val normal=PlayerPanelState("Planet Earth · S01 · E01",true,true,true,false,false,false,0,null,true,1f)
+        val normal=PlayerPanelState("Planet Earth · S01 · E01",true,true,true,false,false,false,0,null,true,1f,format="1920 × 1080  ·  HEVC  ·  23.976 fps")
         val screen=mutableStateOf(normal)
         var seek=0L
         var selected=""
         var advanced=false
         val timerPage=mutableStateOf(false)
+        val picture=mutableStateOf(Picture())
+        var comparing=false
+        val page=mutableStateOf("")
+        val limit=mutableStateOf<String?>(null)
         compose.setContent{
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,scale)){ AppTheme{
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,scale)){ AppTheme(cinema=true){
                 val scope=rememberCoroutineScope()
                 val timer=remember{SleepTimer(scope){}}
                 Box(Modifier.fillMaxSize().background(Color.Black)){
                     if(timerPage.value)SleepPage(timer){timerPage.value=false}
+                    else if(page.value=="Picture")PictureDrawer(picture.value,limit.value,{page.value=""},{comparing=it}){picture.value=it}
+                    else if(page.value=="Playback info")InfoDrawer(listOf("Video" to normal.format,"Picture" to "Cinema · GPU",
+                        "Display" to "120 Hz · Matches video","Frames" to "184 rendered · 0 dropped")){page.value=""}
                     else PlayerPanel(screen.value.copy(sleep=sleepLabel(timer)),{}, {}, {}, {seek=it},
-                        {selected=it;timerPage.value=it=="Sleep timer"}, {}, {}, {},{advanced=true}){
+                        {selected=it;page.value=it;timerPage.value=it=="Sleep timer"}, {}, {}, {},{advanced=true}){
                         ScrubBar(720000L,2069000L,true,{},{})
                     }
                 }
@@ -124,5 +130,30 @@ class PlayerGalleryTest {
         compose.onNodeWithText("End of video").performClick()
         compose.onNodeWithText("End of video").assertIsDisplayed()
         capture(mode,"32-stop-at-end")
+        compose.runOnIdle{screen.value=normal.copy(locked=true)}
+        compose.onNodeWithContentDescription("Pause").assertDoesNotExist()
+        compose.onNodeWithText("Unlock").performClick()
+        capture(mode,"33-locked")
+        compose.runOnIdle{check(selected=="Unlock");screen.value=normal}
+        compose.onNodeWithText("Picture").performScrollTo().performClick()
+        compose.onNodeWithText("Anime").performClick()
+        compose.onNodeWithContentDescription("Effect strength").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress){it(63f)}
+        compose.runOnIdle{
+            check(picture.value==Picture(Look.Anime,63))
+            check(PlaybackSettings(compose.activity).strength(Look.Anime)==63)
+        }
+        capture(mode,"34-picture")
+        compose.onNodeWithText("Before").performScrollTo().performClick()
+        compose.runOnIdle{check(comparing)}
+        compose.onNodeWithText("After").performScrollTo().performClick()
+        compose.runOnIdle{check(!comparing)}
+        compose.onNodeWithText("Original").performScrollTo().performClick()
+        compose.runOnIdle{check(picture.value.direct);limit.value="HDR stays in its original color space."}
+        compose.onNodeWithContentDescription("Effect strength").assertDoesNotExist()
+        capture(mode,"35-hdr")
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Playback info").performClick()
+        capture(mode,"36-info")
     }
 }

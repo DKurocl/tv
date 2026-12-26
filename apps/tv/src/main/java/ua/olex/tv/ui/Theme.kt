@@ -59,8 +59,8 @@ private val appTypography: Typography = Typography().let { t ->
 
 /** Material 3 Expressive with the phone's wallpaper colors everywhere (DESIGN_DIRECTION.md). */
 @Composable
-fun AppTheme(content: @Composable () -> Unit) {
+fun AppTheme(cinema: Boolean = false, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val colors = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val colors = if (cinema || isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive(), typography = appTypography, content = content)
 }
