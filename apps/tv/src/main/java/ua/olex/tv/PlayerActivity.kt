@@ -69,6 +69,7 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
     private var chapters by mutableStateOf(emptyList<Marker>())
     private var incomingMetadata:Metadata?=null
     private var nextUp by mutableIntStateOf(0)
+    private var upcoming by mutableStateOf<Entry?>(null)
     private var countdown:Job?=null
     private val hide=Runnable {
         if(actuallyPlaying && !remote && !attached && menu==null && status==null)show=false
@@ -110,11 +111,12 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
             updateCadence()
             if(events.contains(Player.EVENT_IS_PLAYING_CHANGED) || events.contains(Player.EVENT_DEVICE_INFO_CHANGED))reveal()
             if(events.contains(Player.EVENT_POSITION_DISCONTINUITY) || events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) ||
-                events.contains(Player.EVENT_TIMELINE_CHANGED))revision++
+                events.contains(Player.EVENT_TIMELINE_CHANGED) || events.contains(Player.EVENT_PLAYBACK_PARAMETERS_CHANGED))revision++
             if(events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)){
                 cancelNext()
-                if(p.playbackState==Player.STATE_ENDED)startNext()
+                if(p.playbackState==Player.STATE_ENDED && p.playWhenReady)startNext()
             }
+            if(!p.playWhenReady)cancelNext()
             if(events.contains(Player.EVENT_PLAYER_ERROR))p.playerError?.let{ error->
                 fail(when(error.errorCode){
                     PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
@@ -218,17 +220,25 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         val fps=format?.frameRate ?: 0f
         cadence.update(fps,p.playbackParameters.speed,actuallyPlaying && !remote)
     }
-    private fun cancelNext(){countdown?.cancel();countdown=null;nextUp=0}
+    private fun cancelNext(){countdown?.cancel();countdown=null;nextUp=0;upcoming=null}
+    private fun playNext(){
+        val next=upcoming ?: return
+        cancelNext()
+        intent.data=next.id.toUri()
+        service?.open(next.id,next.path.substringAfterLast('/'),::fail)
+    }
     private fun startNext(){
         if(!preferences.autoplay)return
         val current=service?.current ?: return
         countdown=lifecycleScope.launch {
-            val next=withContext(Dispatchers.IO){next(current,(application as TVApp).db.all().items)} ?: return@launch
+            upcoming=withContext(Dispatchers.IO){
+                val library=(application as TVApp).db.all()
+                next(current,library.items,library.marks)
+            } ?: return@launch
+            menu=null
             reveal()
             for(i in 5 downTo 1){nextUp=i;delay(1000)}
-            nextUp=0
-            intent.data=next.id.toUri()
-            service?.open(next.id,next.path.substringAfterLast('/'),::fail)
+            playNext()
         }
     }
     private fun reveal(){
@@ -322,6 +332,7 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         if(page!=null && p!=null && s!=null){
             val close={menu=null;reveal()}
             when(page){
+                "Sleep timer"->SleepPage(s.sleep,close)
                 "Speed"->{
                     val speeds=listOf(.5f,.75f,1f,1.25f,1.5f,2f)
                     ChoicePage(page,speeds.map{"$it x"},speeds.indexOf(p.playbackParameters.speed),close,closeOnPick=true){p.setPlaybackSpeed(speeds[it])}
@@ -345,7 +356,8 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         val playbackState=revision.let { p?.playbackState }
         PlayerPanel(
             PlayerPanelState(title,p!=null,actuallyPlaying,p?.isCurrentMediaItemSeekable==true,remote,attached,
-                playbackState==Player.STATE_BUFFERING || p?.currentMediaItem==null,nextUp,status,chapters.isNotEmpty(),p?.playbackParameters?.speed ?: 1f),
+                playbackState==Player.STATE_BUFFERING || p?.currentMediaItem==null,nextUp,status,chapters.isNotEmpty(),p?.playbackParameters?.speed ?: 1f,
+                upcoming?.caption.orEmpty(),s?.sleep?.let { sleepLabel(it) },playbackState==Player.STATE_ENDED),
             back=::finish,dismiss={status=null;reveal()},toggle={
                 if(p?.isPlaying==true)p.pause()
                 else if(p!=null){
@@ -357,7 +369,7 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
             },seek=::seek,openPage={menu=it},pip=::startPip,cast={
                 if(checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK)==PackageManager.PERMISSION_GRANTED)connect()
                 else permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-            },cancelNext=::cancelNext,
+            },cancelNext=::cancelNext,playNext=::playNext,
         ){if(p!=null)Timeline(p,actuallyPlaying && show,revision,chapters,::reveal)}
     }
 }

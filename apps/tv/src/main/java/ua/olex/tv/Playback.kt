@@ -42,6 +42,10 @@ class Playback:MediaSessionService() {
     private var languages=Languages()
     private data class OpenVideo(val entry:Entry,val pref:Languages,val pos:Long,val text:List<SubtitleFile>)
     private var loading:Job?=null
+    internal val sleep=SleepTimer(jobs){
+        loading?.cancel()
+        player.pause()
+    }
     private val lan by lazy { LanMediaServer(this) }
     override fun onCreate() {
         super.onCreate()
@@ -65,8 +69,13 @@ class Playback:MediaSessionService() {
         player.addListener(events)
     }
     private val events=object:Player.Listener {
-        override fun onIsPlayingChanged(playing:Boolean){ if(!playing) checkpoint() }
-        override fun onPlaybackStateChanged(state:Int){ if(state==Player.STATE_ENDED) checkpoint() }
+        override fun onIsPlayingChanged(playing:Boolean){ if(!playing && player.playbackState!=Player.STATE_ENDED) checkpoint() }
+        override fun onPlaybackStateChanged(state:Int){
+            if(state==Player.STATE_ENDED) {
+                checkpoint()
+                if(sleep.stopAtEnd())player.pause()
+            }
+        }
         override fun onPositionDiscontinuity(oldPosition:Player.PositionInfo,newPosition:Player.PositionInfo,reason:Int){
             if(reason==Player.DISCONTINUITY_REASON_SEEK) checkpoint()
         }
@@ -94,6 +103,7 @@ class Playback:MediaSessionService() {
                     }
                     OpenVideo(v,db.pref(v.series),db.mark(v.id)?.resume ?: 0L,db.subtitles(v.id))
                 }
+                if(current?.id!=entry.id && sleep.option==SleepOption.End)sleep.set(SleepOption.Off)
                 current=entry;languages=pref
                 player.trackSelectionParameters=player.trackSelectionParameters.buildUpon()
                     .clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -108,7 +118,8 @@ class Playback:MediaSessionService() {
                         .setSelectionFlags(if(file.forced)C.SELECTION_FLAG_FORCED else 0).build()
                 }
                 player.setMediaItem(MediaItem.Builder().setMediaId(entry.id).setUri(uri).setMimeType(mime).setSubtitleConfigurations(subtitles)
-                    .setMediaMetadata(MediaMetadata.Builder().setTitle(entry.title).setMediaType(MediaMetadata.MEDIA_TYPE_VIDEO).build()).build(),pos)
+                    .setMediaMetadata(MediaMetadata.Builder().setTitle(listOf(entry.title,entry.caption).filter(String::isNotEmpty).joinToString(" · "))
+                        .setMediaType(MediaMetadata.MEDIA_TYPE_VIDEO).build()).build(),pos)
                 player.prepare();player.play()
             } catch(e:CancellationException){throw e}
             catch(e:Exception){failure(e.localizedMessage ?: "File unavailable.")}

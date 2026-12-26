@@ -15,6 +15,10 @@ The list describes the intended sequence. A source commit alone does not establi
 
 ## Source behavior
 
+Star a movie or a series to keep it in Watchlist. Unfinished includes titles with at least one unwatched file. Search matches titles and filenames, including episode tags. The full series stays together in search results.
+
+Continue watching shows one entry per title. After an episode ends, the next available unwatched episode replaces it. The same order applies to the home widget, Quick Settings and the five-second countdown. The player moon button sets a session timer or stops autoplay at the end of this video.
+
 The app indexes folders explicitly selected through Android's document picker. Locally indexed files can include matching ASS, SSA, SRT and WebVTT sidecars. When the sending app supplies a temporary content grant, a file can be reopened through that app if the grant expires.
 Cached video previews use a platform hardware decoder with a bounded decode window. They are generated only for local SDR frames the decoder can expose to the preview pipeline.
 
