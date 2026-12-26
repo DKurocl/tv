@@ -69,7 +69,7 @@ class LibraryModel(app:Application):AndroidViewModel(app) {
     val state=MutableStateFlow(Shelf())
     private var scan:Job?=null
     private val catalogIO=Dispatchers.IO.limitedParallelism(1)
-    fun reload(rescan:Boolean) {
+    fun reload(rescan:Boolean,onlySource:String?=null) {
         scan?.cancel()
         scan=viewModelScope.launch {
             val version=ctx.db.historyVersion.value
@@ -88,6 +88,7 @@ class LibraryModel(app:Application):AndroidViewModel(app) {
             if(!rescan)return@launch
             val issues=mutableListOf<String>()
             for(s in cached.sources) {
+                if(onlySource!=null && s.id!=onlySource)continue
                 try {
                     withContext(Dispatchers.IO) {
                         val entries=if(s.id.startsWith(NETWORK_ID)) {
@@ -116,21 +117,21 @@ class LibraryModel(app:Application):AndroidViewModel(app) {
                     val name=Docs.getTreeDocumentId(uri).substringAfterLast(':').substringAfterLast('/').ifBlank{"Storage"}
                     ctx.db.save(Source(uri.toString(),name,section))
                 }
-                reload(true)
+                reload(true,uri.toString())
             } catch(e:SecurityException){state.value=state.value.copy(issues=listOf("Folder access was denied."))}
         }
     }
     fun add(server:Server,label:String,section:Section?) {
         viewModelScope.launch {
             try {
+                val id=NETWORK_ID+java.util.UUID.randomUUID()
                 withContext(Dispatchers.IO){
-                    val id=NETWORK_ID+java.util.UUID.randomUUID()
                     val credentials=Secrets(ctx)
                     credentials.write(id,server.encode())
                     try{ctx.db.save(Source(id,label,section))}
                     catch(e:Exception){credentials.clear(id);throw e}
                 }
-                reload(true)
+                reload(true,id)
             }catch(e:CancellationException){throw e}
             catch(_:Exception){state.value=state.value.copy(issues=listOf("Could not save the network source."))}
         }

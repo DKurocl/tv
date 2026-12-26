@@ -37,7 +37,6 @@ import ua.olex.tv.ui.*
 
 class MainActivity:ComponentActivity() {
     private val model by viewModels<LibraryModel>()
-    private var firstStart=true
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -45,14 +44,13 @@ class MainActivity:ComponentActivity() {
         setContent {
             val shelf by model.state.collectAsStateWithLifecycle()
             ReportDrawnWhen { shelf.initialized }
-            AppTheme { PowerAware { LibraryScreen(model,::play) } }
+            AppTheme { PowerAware { LibraryScreen(model,::openDocument,::play) } }
         }
         if(savedInstanceState==null) handle(intent)
     }
     override fun onStart(){
         super.onStart()
-        model.reload(firstStart)
-        firstStart=false
+        model.reload(false)
     }
     override fun onStop(){model.pauseScanning();super.onStop()}
     override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);handle(intent)}
@@ -64,8 +62,14 @@ class MainActivity:ComponentActivity() {
         } ?: return
         if(uri.scheme!="content" || uri.authority==packageName+".media")return
         if(intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION!=0)
-            runCatching { contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            try{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}
+            catch(e:SecurityException){
+                android.widget.Toast.makeText(this,"Temporary access. You may need to open this video again.",android.widget.Toast.LENGTH_LONG).show()
+            }
         startActivity(Intent(this,PlayerActivity::class.java).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }
+    private fun openDocument(uri:Uri){
+        handle(Intent(Intent.ACTION_VIEW,uri).addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
     }
     private fun play(entry:Entry){
         startActivity(Intent(this,PlayerActivity::class.java).setData(entry.id.toUri()))
@@ -91,7 +95,7 @@ class MainActivity:ComponentActivity() {
         actions()
     }
 }
-@Composable internal fun LibraryScreen(vm:LibraryModel,play:(Entry)->Unit) {
+@Composable internal fun LibraryScreen(vm:LibraryModel,openDocument:(Uri)->Unit={},play:(Entry)->Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     var settings by rememberSaveable { mutableStateOf(false) }
     var playback by rememberSaveable { mutableStateOf(false) }
@@ -108,6 +112,8 @@ class MainActivity:ComponentActivity() {
     var keyboard by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf<Source?>(null) }
     var mark by remember { mutableStateOf<Entry?>(null) }
+    val filePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->uri?.let(openDocument)}
+    fun openVideo()=filePicker.launch(arrayOf("video/*"))
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
         if(it!=null)vm.add(it,folderSection?.let(Section::valueOf))
     }
@@ -156,7 +162,11 @@ class MainActivity:ComponentActivity() {
     Scaffold(containerColor=if(isSystemInDarkTheme())colors.surfaceContainerLow else colors.surfaceContainer){padding->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp)){
             AppHeader(page,if(!top) ::back else null) {
-                if(top)RoundAction("Settings",Glyph.SETTINGS){settings=true;selection=null}
+                if(top){
+                    if(items.isNotEmpty() || library.sources.isNotEmpty())RoundAction("Open video",Glyph.MOVIE,run=::openVideo)
+                    if(library.sources.isNotEmpty())RoundAction("Refresh sources",Glyph.REFRESH,!state.busy){vm.reload(true)}
+                    RoundAction("Settings",Glyph.SETTINGS){settings=true;selection=null}
+                }
                 else if(!settings)members.firstOrNull()?.let { entry ->
                     WatchlistAction(entry,entry.titleId in library.watchlist){vm.setSaved(entry,it)}
                 }
@@ -246,7 +256,7 @@ class MainActivity:ComponentActivity() {
                                     FamilyRow(RowPlace.Alone,if(mode==ViewFilter.Watchlist)"Star a title to watch later" else "All caught up",
                                         "Show all titles",leading={Symbol(if(mode==ViewFilter.Watchlist)Glyph.STAR else Glyph.CHECK)},onClick={mode=ViewFilter.All})
                                 else if(library.sources.isNotEmpty())FamilyRow(RowPlace.Alone,"No videos found","Check your sources in Settings.",onClick={settings=true})
-                                else FamilyRow(RowPlace.Alone,"Add your videos","Choose a folder to scan.",leading={AccentDisc(Glyph.FOLDER,Accent.STORAGE)},onClick={folder=true})
+                                else EmptyShelf(::openVideo,{folder=true},{network=true})
                             }
                         }
                     }

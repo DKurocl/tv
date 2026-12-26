@@ -32,8 +32,25 @@ internal enum class ArtworkProvider{ TMDB, AniList;
 }
 private data class Candidate(val name:String,val year:Int?,val description:String,val image:String?)
 private data class SavedArt(val description:String,val picture:File?)
+@Composable internal fun SavedPoster(entry:Entry,modifier:Modifier,fallback:@Composable ()->Unit){
+    val context=LocalContext.current.applicationContext
+    val bitmap by produceState<android.graphics.Bitmap?>(null,context,entry.series){
+        value=withContext(Dispatchers.IO){
+            val file=Artwork.poster(context,entry)
+            if(!file.isFile)return@withContext null
+            val options=BitmapFactory.Options().apply{inJustDecodeBounds=true;inSampleSize=1}
+            BitmapFactory.decodeFile(file.path,options)
+            options.inJustDecodeBounds=false
+            while(maxOf(options.outWidth,options.outHeight)/options.inSampleSize>480)options.inSampleSize*=2
+            BitmapFactory.decodeFile(file.path,options)
+        }
+    }
+    val cover=bitmap
+    if(cover==null)fallback() else Image(cover.asImageBitmap(),null,modifier,contentScale=ContentScale.Crop)
+}
 private object Artwork {
-    private val client=OkHttpClient.Builder().callTimeout(12,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
+    private val client by lazy{OkHttpClient.Builder().callTimeout(12,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()}
+    fun poster(ctx:Context,entry:Entry)=File(dir(ctx,entry),"poster")
     private fun dir(ctx:Context,entry:Entry)=File(ctx.filesDir,"artwork/"+hash(entry.series))
     fun saved(ctx:Context,entry:Entry):SavedArt? {
         val dir=dir(ctx,entry)

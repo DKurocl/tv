@@ -29,6 +29,10 @@ internal object HardwareFrame {
                 extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
             } ?: return null
             val format = extractor.getTrackFormat(track)
+            val transfer=intValue(format,MediaFormat.KEY_COLOR_TRANSFER,MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+            if(transfer==MediaFormat.COLOR_TRANSFER_ST2084 || transfer==MediaFormat.COLOR_TRANSFER_HLG)return null
+            val pixels=intValue(format,MediaFormat.KEY_WIDTH,0).toLong()*intValue(format,MediaFormat.KEY_HEIGHT,0)
+            if(pixels>1920L*1080 || !allowed())return null
             val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
             extractor.selectTrack(track)
             extractor.seekTo(timeMs * 1000, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
