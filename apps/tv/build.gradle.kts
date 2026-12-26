@@ -29,6 +29,7 @@ android {
     lint { warningsAsErrors = true }
 }
 dependencies {
+    implementation(project(":family"))
     implementation(platform(libs.compose.bom))
     implementation(libs.material3)
     implementation(libs.activity.compose)
