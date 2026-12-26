@@ -21,7 +21,7 @@ class NetworkSourceTest {
     private fun localServer(test:(MockWebServer,OkHttpClient)->Unit){
         val loopback=java.net.InetAddress.getLoopbackAddress()
         val identity=HeldCertificate.Builder().commonName("localhost").addSubjectAlternativeName("localhost")
-            .addSubjectAlternativeName(loopback.hostAddress).build()
+            .addSubjectAlternativeName(requireNotNull(loopback.hostAddress)).build()
         val serverTls=HandshakeCertificates.Builder().heldCertificate(identity).build()
         val trust=HandshakeCertificates.Builder().addTrustedCertificate(identity.certificate).build()
         MockWebServer().use { server->
@@ -67,6 +67,12 @@ class NetworkSourceTest {
             assertEquals("nten",data.toString(Charsets.UTF_8))
             assertEquals(1,file.read(6,4,data))
             assertEquals(0,file.read(7,4,data))
+            assertEquals(4,server.requestCount)
+            assertEquals(3,file.read(0,3,data))
+            assertEquals("con",data.decodeToString(0,3))
+            assertEquals(2,file.read(4,2,data))
+            assertEquals("en",data.decodeToString(0,2))
+            assertEquals(6,server.requestCount)
         }
         assertThrows(IllegalArgumentException::class.java){
             openNetwork(cfg,server.url("/neighbor/clip.mkv").toString(),transport)

@@ -25,7 +25,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import java.io.Closeable
-import java.io.DataInputStream
+import okhttp3.Response
 import java.net.URI
 import java.util.concurrent.TimeUnit
 
@@ -199,25 +199,41 @@ internal fun openNetwork(server:Server,locator:String,client:OkHttpClient=source
     }
     return object:SeekableMedia{
         override val length=size
-        private val block=ByteArray(512*1024)
-        private var start=-1L
-        private var present=0
+        private var response:Response?=null
+        private var cursor=0L
+        private var end=-1L
         override fun read(offset:Long,size:Int,output:ByteArray):Int{
+            require(offset>=0 && size in 0..output.size)
             if(offset>=length || size==0)return 0
-            if(offset<start || offset>=start+present){
-                val end=minOf(length-1,offset+block.size-1)
-                val amount=(end-offset+1).toInt()
-                fetch(offset,end).use{r->
-                    check(r.code==206 && r.header("Content-Range")=="bytes $offset-$end/$length"){"The server returned an unexpected byte range."}
-                    DataInputStream(requireNotNull(r.body).byteStream()).readFully(block,0,amount)
+            // Keep sequential reads on the same connection. A seek discards only the unread tail.
+            if(response==null || offset!=cursor){
+                close()
+                end=offset+minOf(length-offset,8L*1024*1024)-1
+                val r=fetch(offset,end)
+                if(r.code!=206 || r.header("Content-Range")!="bytes $offset-$end/$length"){
+                    r.close()
+                    throw java.io.IOException("The server returned an unexpected byte range.")
                 }
-                start=offset;present=amount
+                response=r
+                cursor=offset
             }
-            val index=(offset-start).toInt()
-            val count=minOf(size,present-index)
-            block.copyInto(output,0,index,index+count)
-            return count
+            val count=minOf(size,(end-offset+1).toInt())
+            try{
+                val stream=requireNotNull(response?.body).source()
+                var copied=0
+                while(copied<count){
+                    val n=stream.read(output,copied,count-copied)
+                    if(n<0)throw java.io.EOFException("Incomplete video range")
+                    copied+=n
+                }
+                cursor+=count
+                if(cursor>end)close()
+                return count
+            }catch(e:java.io.IOException){
+                close()
+                throw e
+            }
         }
-        override fun close()=Unit
+        override fun close(){response?.close();response=null}
     }
 }

@@ -44,7 +44,7 @@ data class Library(val items:List<Entry> = emptyList(),val sources:List<Source> 
             val mark=marks.getValue(latest.id)
             val target=if(mark.watched) next(latest,group,marks) ?: return@mapNotNull null else latest
             target to mark.updated
-        }.sortedByDescending { it.second }.map { it.first }
+        }.sortedWith(compareByDescending<Pair<Entry,Long>>{it.second}.thenBy{it.first.titleId}).map { it.first }
     }
 }
 object Names {
@@ -83,21 +83,40 @@ fun next(current:Entry,items:List<Entry>,marks:Map<String,Bookmark> = emptyMap()
         (it.season>season || it.season==season && it.episode>last) && marks[it.id]?.watched!=true }
         .minWithOrNull(compareBy({it.season},{it.episode},{it.source!=current.source},{it.path}))
 }
-class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,3) {
+class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,4) {
     internal val historyVersion=MutableStateFlow(0L)
     init { setWriteAheadLoggingEnabled(true) }
     override fun onCreate(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE source(id TEXT PRIMARY KEY,label TEXT NOT NULL,section TEXT)")
-        db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY,source TEXT,path TEXT,title TEXT,section TEXT,year INTEGER,season INTEGER,episode INTEGER,last INTEGER)")
+        db.execSQL("CREATE TABLE item(id TEXT PRIMARY KEY,source TEXT,path TEXT,title TEXT,section TEXT,year INTEGER,season INTEGER,episode INTEGER,last INTEGER,titleId TEXT)")
         db.execSQL("CREATE INDEX item_source ON item(source)")
         db.execSQL("CREATE TABLE bookmark(id TEXT PRIMARY KEY,position INTEGER,duration INTEGER,watched INTEGER,updated INTEGER)")
         db.execSQL("CREATE TABLE language(series TEXT PRIMARY KEY,audio TEXT,sub TEXT,off INTEGER)")
         createSubtitles(db)
         createWatchlist(db)
+        indexHistory(db)
     }
     override fun onUpgrade(db:SQLiteDatabase,old:Int,new:Int){
         if(old<2)createSubtitles(db)
         if(old<3)createWatchlist(db)
+        if(old<4){
+            db.execSQL("ALTER TABLE item ADD COLUMN titleId TEXT")
+            db.compileStatement("UPDATE item SET titleId=? WHERE id=?").use { update ->
+                db.rawQuery("SELECT * FROM item ORDER BY rowid",null).use { rows ->
+                    while(rows.moveToNext()){
+                        val e=entry(rows)
+                        update.bindString(1,e.titleId)
+                        update.bindString(2,e.id)
+                        update.executeUpdateDelete()
+                    }
+                }
+            }
+            indexHistory(db)
+        }
+    }
+    private fun indexHistory(db:SQLiteDatabase){
+        db.execSQL("CREATE INDEX item_episode ON item(titleId,season,episode)")
+        db.execSQL("CREATE INDEX recent_bookmark ON bookmark(updated DESC)")
     }
     private fun createWatchlist(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE watchlist(titleId TEXT PRIMARY KEY)")
@@ -126,7 +145,31 @@ class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,3) {
     private fun bookmark(c:Cursor)=Bookmark(c.getLong(1),c.getLong(2),c.getInt(3)!=0,c.getLong(4))
     fun find(id:String)=query("SELECT * FROM item WHERE id=?",arrayOf(id),::entry).firstOrNull()
     fun mark(id:String)=query("SELECT * FROM bookmark WHERE id=?",arrayOf(id),::bookmark).firstOrNull()
-    fun resume()=all().resume.firstOrNull()
+    fun following(current:Entry):Entry? {
+        val season=current.season ?: return null
+        val last=current.last ?: return null
+        if(current.section==Section.Movies)return null
+        return query("""SELECT i.* FROM item i LEFT JOIN bookmark b USING(id)
+            WHERE i.titleId=? AND i.episode IS NOT NULL AND (i.season>? OR (i.season=? AND i.episode>?))
+            AND COALESCE(b.watched,0)=0
+            ORDER BY i.season,i.episode,i.source!=?,i.path LIMIT 1""",
+            arrayOf(current.titleId,season.toString(),season.toString(),last.toString(),current.source),::entry).firstOrNull()
+    }
+    // Shortcuts need one title, even when the library contains thousands of unrelated files.
+    fun resume():Entry? {
+        val seen=hashSetOf<String>()
+        readableDatabase.rawQuery("""SELECT i.*,b.watched FROM bookmark b JOIN item i USING(id)
+            WHERE (b.watched=1 AND i.episode IS NOT NULL) OR (b.watched=0 AND b.position>0 AND b.duration>0)
+            ORDER BY b.updated DESC,i.titleId,i.season DESC,i.episode DESC""",null).use { c ->
+            while(c.moveToNext()){
+                if(!seen.add(c.getString(9)))continue
+                val e=entry(c)
+                if(c.getInt(10)==0)return e
+                following(e)?.let{return it}
+            }
+        }
+        return null
+    }
     fun pref(series:String)=query("SELECT audio,sub,off FROM language WHERE series=?",arrayOf(series)) { Languages(it.getString(0),it.getString(1),it.getInt(2)!=0) }.firstOrNull() ?: Languages()
     fun save(id:String,pos:Long,duration:Long,watched:Boolean){
         writableDatabase.execSQL("INSERT OR REPLACE INTO bookmark VALUES(?,?,?,?,?)",
@@ -135,8 +178,8 @@ class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,3) {
     }
     fun save(series:String,p:Languages)=writableDatabase.execSQL("INSERT OR REPLACE INTO language VALUES(?,?,?,?)",arrayOf<Any?>(series,p.audio,p.text,if(p.off) 1 else 0))
     fun save(s:Source)=writableDatabase.execSQL("INSERT OR REPLACE INTO source VALUES(?,?,?)",arrayOf(s.id,s.label,s.section?.name))
-    fun save(e:Entry)=writableDatabase.execSQL("INSERT OR REPLACE INTO item VALUES(?,?,?,?,?,?,?,?,?)",
-        arrayOf<Any?>(e.id,e.source,e.path,e.title,e.section.name,e.year,e.season,e.episode,e.last))
+    fun save(e:Entry)=writableDatabase.execSQL("INSERT OR REPLACE INTO item VALUES(?,?,?,?,?,?,?,?,?,?)",
+        arrayOf<Any?>(e.id,e.source,e.path,e.title,e.section.name,e.year,e.season,e.episode,e.last,e.titleId))
     fun replace(s:Source,items:List<Entry>?){
         replaceIndex(s,items?.let(::IndexSnapshot))
     }

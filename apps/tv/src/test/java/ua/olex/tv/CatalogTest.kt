@@ -21,10 +21,15 @@ class CatalogTest {
             db.replace(src,listOf(first))
             db.save(first.id,100,100,true)
             db.writableDatabase.execSQL("DROP TABLE watchlist")
+            db.writableDatabase.execSQL("DROP INDEX recent_bookmark")
+            db.writableDatabase.execSQL("DROP INDEX item_episode")
+            db.writableDatabase.execSQL("ALTER TABLE item DROP COLUMN titleId")
             db.writableDatabase.version=2
         }
         Catalog(app).use { db->
             assertTrue(db.mark(first.id)!!.watched)
+            db.save(second)
+            assertEquals(second,db.following(first))
             db.setSaved(first.titleId,true)
             db.replace(src,listOf(first,second))
         }
@@ -34,6 +39,29 @@ class CatalogTest {
             db.setSaved(second.titleId,false)
             assertTrue(db.all().watchlist.isEmpty())
             assertTrue(db.mark(first.id)!!.watched)
+        }
+    }
+    @Test fun shortcutAndLibraryAgreeAcrossSeasonsAndSources(){
+        val app=RuntimeEnvironment.getApplication()
+        app.deleteDatabase("tv.db")
+        Catalog(app).use { db ->
+            val folder=Source("folder","Videos",null)
+            val entries=listOf("Show S01E01E02.mkv","Show S01E03.mkv","Show S02E01.mkv",
+                "Show S02E02.mkv","Final S01E01.mkv","Film (2017).mp4")
+                .mapIndexed { i,name -> Names.parse("id$i",folder,name) }
+            entries.forEach(db::save)
+            db.save(entries[2].copy(id="other",source="server",path="A"))
+            fun save(i:Int,watched:Boolean){
+                db.save(entries[i].id,50,100,watched)
+                db.writableDatabase.execSQL("UPDATE bookmark SET updated=? WHERE id=?",arrayOf<Any>(i+1,entries[i].id))
+                assertEquals(db.all().resume.firstOrNull(),db.resume())
+            }
+            save(0,true);save(1,true);save(4,true)
+            assertEquals(entries[2],db.resume())
+            save(5,false)
+            assertEquals(entries[5],db.resume())
+            save(5,true)
+            assertEquals(entries[2],db.resume())
         }
     }
     @Test fun progressAndLanguagesSurviveReopenAndRefresh() {
