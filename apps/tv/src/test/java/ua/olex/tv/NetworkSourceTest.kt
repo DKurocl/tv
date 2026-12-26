@@ -19,14 +19,16 @@ import org.robolectric.annotation.Config
 @Config(sdk=[37])
 class NetworkSourceTest {
     private fun localServer(test:(MockWebServer,OkHttpClient)->Unit){
-        val identity=HeldCertificate.Builder().commonName("localhost").addSubjectAlternativeName("localhost").build()
+        val loopback=java.net.InetAddress.getLoopbackAddress()
+        val identity=HeldCertificate.Builder().commonName("localhost").addSubjectAlternativeName("localhost")
+            .addSubjectAlternativeName(loopback.hostAddress).build()
         val serverTls=HandshakeCertificates.Builder().heldCertificate(identity).build()
         val trust=HandshakeCertificates.Builder().addTrustedCertificate(identity.certificate).build()
         MockWebServer().use { server->
             server.useHttps(serverTls.sslSocketFactory(),false)
             val transport=OkHttpClient.Builder().sslSocketFactory(trust.sslSocketFactory(),trust.trustManager)
                 .followRedirects(false).followSslRedirects(false).build()
-            server.start()
+            server.start(loopback,0)
             try{test(server,transport)}finally{transport.connectionPool.evictAll();transport.dispatcher.executorService.shutdown()}
         }
     }
