@@ -7,15 +7,19 @@ import androidx.core.database.sqlite.transaction
 import android.database.sqlite.SQLiteOpenHelper
 import java.text.Normalizer
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 enum class Section { Movies, Shows, Anime }
 data class Source(val id:String,val label:String,val section:Section?)
 data class Entry(val id:String,val source:String,val path:String,val title:String,val section:Section,
     val year:Int?,val season:Int?,val episode:Int?,val last:Int?=episode) {
-    val series:String get()=section.name+"/"+Normalizer.normalize(title,Normalizer.Form.NFKC)
-        .lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()+"/"+(year ?: "")
+    val series:String=section.name+"/"+Normalizer.normalize(title,Normalizer.Form.NFKC)
+        .lowercase(Locale.ROOT).replace(seriesSeparator," ").trim()+"/"+(year ?: "")
+    val titleId get()=if(section==Section.Movies) id else series
     val caption:String get()=episode?.let { "S${season.toString().padStart(2,'0')} · E${it.toString().padStart(2,'0')}"+if(last!=it) "-$last" else "" } ?: year?.toString().orEmpty()
 }
+private val seriesSeparator=Regex("[^\\p{L}\\p{N}]+")
 data class Bookmark(val position:Long,val duration:Long,val watched:Boolean,val updated:Long) {
     val resume get()=if(watched) 0L else position.coerceIn(0,duration.coerceAtLeast(0))
     /** What is left to watch, "30 min left" or "1 h 5 min left", rounded up; empty when the length is unknown. */
@@ -28,8 +32,20 @@ data class Bookmark(val position:Long,val duration:Long,val watched:Boolean,val 
 data class SubtitleFile(val uri:String,val name:String,val mime:String,val language:String?,val forced:Boolean)
 data class IndexSnapshot(val entries:List<Entry>,val captions:Map<String,List<SubtitleFile>> = emptyMap())
 data class Languages(val audio:String?=null,val text:String?=null,val off:Boolean=false)
-data class Library(val items:List<Entry> = emptyList(),val sources:List<Source> = emptyList(),val marks:Map<String,Bookmark> = emptyMap()) {
-    val resume get()=items.filter { marks[it.id]?.let { m -> !m.watched && m.position>0 }==true }.sortedByDescending { marks[it.id]?.updated }
+data class Library(val items:List<Entry> = emptyList(),val sources:List<Source> = emptyList(),
+    val marks:Map<String,Bookmark> = emptyMap(),val watchlist:Set<String> = emptySet()) {
+    val titles by lazy { items.groupBy(Entry::titleId) }
+
+    // Rank a new episode by the last viewing of its show, not by its own (absent) bookmark.
+    val resume by lazy {
+        titles.values.mapNotNull { group ->
+            val latest=group.filter { marks[it.id]?.let { m -> m.watched || m.resume>0 }==true }
+                .maxWithOrNull(compareBy({ marks[it.id]?.updated },{ it.season },{ it.episode })) ?: return@mapNotNull null
+            val mark=marks.getValue(latest.id)
+            val target=if(mark.watched) next(latest,group,marks) ?: return@mapNotNull null else latest
+            target to mark.updated
+        }.sortedByDescending { it.second }.map { it.first }
+    }
 }
 object Names {
     private val episode=Regex("""(?i)(?<![a-z0-9])(?:s(\d{1,3})[ ._-]*e(\d{1,4})(?:[ ._-]*e(\d{1,4})|-(\d{1,4}))?|(\d{1,2})x(\d{1,3}))(?!\d)""")
@@ -59,12 +75,16 @@ object Names {
             date?.groupValues?.get(1)?.toInt(),season,first,listOfNotNull(digit(3),digit(4),first).maxOrNull())
     }
 }
-fun next(current:Entry,items:List<Entry>):Entry? {
+fun next(current:Entry,items:List<Entry>,marks:Map<String,Bookmark> = emptyMap()):Entry? {
     val last=current.last ?: return null
-    return items.filter { it.series==current.series && it.season!=null && it.episode!=null &&
-        (it.season>current.season!! || it.season==current.season && it.episode>last) }.minWithOrNull(compareBy({it.season},{it.episode},{it.path}))
+    val season=current.season ?: return null
+    if(current.section==Section.Movies)return null
+    return items.asSequence().filter { it.series==current.series && it.season!=null && it.episode!=null &&
+        (it.season>season || it.season==season && it.episode>last) && marks[it.id]?.watched!=true }
+        .minWithOrNull(compareBy({it.season},{it.episode},{it.source!=current.source},{it.path}))
 }
-class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,2) {
+class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,3) {
+    internal val historyVersion=MutableStateFlow(0L)
     init { setWriteAheadLoggingEnabled(true) }
     override fun onCreate(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE source(id TEXT PRIMARY KEY,label TEXT NOT NULL,section TEXT)")
@@ -73,10 +93,18 @@ class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,2) {
         db.execSQL("CREATE TABLE bookmark(id TEXT PRIMARY KEY,position INTEGER,duration INTEGER,watched INTEGER,updated INTEGER)")
         db.execSQL("CREATE TABLE language(series TEXT PRIMARY KEY,audio TEXT,sub TEXT,off INTEGER)")
         createSubtitles(db)
+        createWatchlist(db)
     }
     override fun onUpgrade(db:SQLiteDatabase,old:Int,new:Int){
-        check(old==1 && new==2){"Unsupported database version"}
-        createSubtitles(db)
+        if(old<2)createSubtitles(db)
+        if(old<3)createWatchlist(db)
+    }
+    private fun createWatchlist(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE watchlist(titleId TEXT PRIMARY KEY)")
+    }
+    fun setSaved(titleId:String,saved:Boolean) {
+        if(saved)writableDatabase.execSQL("INSERT OR IGNORE INTO watchlist VALUES(?)",arrayOf(titleId))
+        else writableDatabase.delete("watchlist","titleId=?",arrayOf(titleId))
     }
     private fun createSubtitles(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE subtitle(video TEXT,uri TEXT,name TEXT,mime TEXT,language TEXT,forced INTEGER,PRIMARY KEY(video,uri))")
@@ -92,14 +120,19 @@ class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,2) {
     }
     fun all()=Library(query("SELECT * FROM item ORDER BY title COLLATE NOCASE,season,episode,path",map=::entry),
         query("SELECT * FROM source ORDER BY label") { Source(it.getString(0),it.getString(1),it.getString(2)?.let(Section::valueOf)) },
-        query("SELECT bookmark.* FROM bookmark JOIN item USING(id)") { it.getString(0) to bookmark(it) }.toMap())
+        history(),
+        query("SELECT titleId FROM watchlist"){it.getString(0)}.toSet())
+    fun history()=query("SELECT bookmark.* FROM bookmark JOIN item USING(id)") { it.getString(0) to bookmark(it) }.toMap()
     private fun bookmark(c:Cursor)=Bookmark(c.getLong(1),c.getLong(2),c.getInt(3)!=0,c.getLong(4))
     fun find(id:String)=query("SELECT * FROM item WHERE id=?",arrayOf(id),::entry).firstOrNull()
     fun mark(id:String)=query("SELECT * FROM bookmark WHERE id=?",arrayOf(id),::bookmark).firstOrNull()
-    fun resume()=query("SELECT item.* FROM item JOIN bookmark USING(id) WHERE watched=0 AND position>0 ORDER BY updated DESC LIMIT 1",map=::entry).firstOrNull()
+    fun resume()=all().resume.firstOrNull()
     fun pref(series:String)=query("SELECT audio,sub,off FROM language WHERE series=?",arrayOf(series)) { Languages(it.getString(0),it.getString(1),it.getInt(2)!=0) }.firstOrNull() ?: Languages()
-    fun save(id:String,pos:Long,duration:Long,watched:Boolean)=writableDatabase.execSQL(
-        "INSERT OR REPLACE INTO bookmark VALUES(?,?,?,?,?)",arrayOf<Any>(id,pos.coerceAtLeast(0),duration.coerceAtLeast(0),if(watched) 1 else 0,System.currentTimeMillis()))
+    fun save(id:String,pos:Long,duration:Long,watched:Boolean){
+        writableDatabase.execSQL("INSERT OR REPLACE INTO bookmark VALUES(?,?,?,?,?)",
+            arrayOf<Any>(id,pos.coerceAtLeast(0),duration.coerceAtLeast(0),if(watched) 1 else 0,System.currentTimeMillis()))
+        historyVersion.update { it+1 }
+    }
     fun save(series:String,p:Languages)=writableDatabase.execSQL("INSERT OR REPLACE INTO language VALUES(?,?,?,?)",arrayOf<Any?>(series,p.audio,p.text,if(p.off) 1 else 0))
     fun save(s:Source)=writableDatabase.execSQL("INSERT OR REPLACE INTO source VALUES(?,?,?)",arrayOf(s.id,s.label,s.section?.name))
     fun save(e:Entry)=writableDatabase.execSQL("INSERT OR REPLACE INTO item VALUES(?,?,?,?,?,?,?,?,?)",

@@ -48,4 +48,34 @@ class LibraryTest {
         assertEquals("2 h left",Bookmark(0,7_200_000,false,0).left)
         assertEquals("",Bookmark(600_000,0,false,0).left)
     }
+    @Test fun oneTargetPerTitleRankedByViewingTime(){
+        val a=parse("Show.S01E01.mkv")
+        val b=parse("Show.S01E02E03.mkv")
+        val c=parse("Show.S01E04.mkv")
+        val movie=parse("Movie.mp4")
+        val marks=mapOf(a.id to Bookmark(20,100,false,10), b.id to Bookmark(100,100,true,30),
+            movie.id to Bookmark(5,100,false,20))
+        val library=Library(listOf(movie,c,b,a),marks=marks)
+        assertEquals(listOf(c,movie),library.resume)
+        assertEquals(listOf(movie,b),library.copy(marks=marks+(b.id to Bookmark(40,100,false,15))).resume)
+        assertEquals(listOf(movie),library.copy(marks=marks+(c.id to Bookmark(100,100,true,40))).resume)
+    }
+    @Test fun nextPrefersSameSourceAndSkipsWatchedAcrossSeasons(){
+        val a=parse("Show.S01E01.mkv")
+        val b=parse("Show.S01E02.mkv")
+        val c=parse("Show.S02E01.mkv")
+        val other=c.copy(id="alternative",source="server",path="A")
+        assertEquals(c,next(a,listOf(b,other,c),mapOf(b.id to Bookmark(0,0,true,10))))
+        assertNull(next(c,listOf(a,b,other)))
+    }
+    @Test fun filtersKeepTheWholeSeriesWhenOneEpisodeMatches(){
+        val a=parse("Show.S01E01.mkv")
+        val b=parse("Show.S01E02.mkv")
+        val movie=parse("Movie.mp4")
+        val done=Bookmark(100,100,true,5)
+        val shelf=Library(listOf(a,b,movie),marks=mapOf(a.id to done,movie.id to done),watchlist=setOf(movie.titleId))
+        assertEquals(listOf(listOf(a,b)),shelf.browse(ViewFilter.Unfinished,"s01e02"))
+        assertEquals(listOf(listOf(movie)),shelf.browse(ViewFilter.Watchlist,null))
+        assertTrue(shelf.browse(ViewFilter.Watchlist,"Show").isEmpty())
+    }
 }

@@ -142,15 +142,14 @@ private object Artwork {
 
 @Composable internal fun ArtworkDetails(entry:Entry){
     val ctx=LocalContext.current.applicationContext
-    val limited=LocalPowerSave.current
+    if(LocalPowerSave.current)return
     var options by remember(entry.series){mutableStateOf<List<Candidate>?>(null)}
     var selected by remember(entry.series){mutableStateOf<Candidate?>(null)}
     var action by remember(entry.series){mutableStateOf<String?>(null)}
     var details by remember(entry.series){mutableStateOf<SavedArt?>(null)}
     var note by remember(entry.series){mutableStateOf<String?>(null)}
-    LaunchedEffect(entry.series,action,limited){
+    LaunchedEffect(entry.series,action){
         try{
-            if(limited){action=null;return@LaunchedEffect}
             when(action){
                 "search"->{options=withContext(Dispatchers.IO){Artwork.search(ctx,entry)};if(options.isNullOrEmpty())note="No matching titles."}
                 "save"->{val candidate=selected ?: return@LaunchedEffect;details=withContext(Dispatchers.IO){Artwork.save(ctx,entry,candidate)};options=null}
@@ -162,8 +161,8 @@ private object Artwork {
         catch(e:Exception){note=e.localizedMessage ?: "Metadata unavailable.";action=null}
     }
     val file=details?.picture
-    val poster by produceState<android.graphics.Bitmap?>(null,file,limited){
-        value=if(file!=null && !limited)withContext(Dispatchers.IO){BitmapFactory.decodeFile(file.path)} else null
+    val poster by produceState<android.graphics.Bitmap?>(null,file){
+        value=if(file!=null)withContext(Dispatchers.IO){BitmapFactory.decodeFile(file.path)} else null
     }
     Column(Modifier.padding(vertical=8.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
         val saved=details
@@ -172,13 +171,13 @@ private object Artwork {
                 poster?.let{Image(it.asImageBitmap(),null,Modifier.size(86.dp,128.dp),contentScale=ContentScale.Crop)}
                 if(saved.description.isNotBlank())Text(saved.description,style=MaterialTheme.typography.bodyMedium)
             }
-            TextButton(onClick={note=null;action="remove"},enabled=action==null && !limited){Text("Remove details")}
+            TextButton(onClick={note=null;action="remove"},enabled=action==null){Text("Remove details")}
         }else{
-            TextButton(onClick={note=null;action="search"},enabled=!limited && action==null){
+            TextButton(onClick={note=null;action="search"},enabled=action==null){
                 Text(if(action==null) "Find poster and description" else "Loading details")
             }
             options?.forEachIndexed{i,match->
-                FamilyRow(RowPlace(i==0,i==options!!.lastIndex),match.name,match.year?.toString(),enabled=action==null && !limited,
+                FamilyRow(RowPlace(i==0,i==options!!.lastIndex),match.name,match.year?.toString(),enabled=action==null,
                     onClick={selected=match;action="save"})
             }
         }

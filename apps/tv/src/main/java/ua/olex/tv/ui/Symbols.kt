@@ -29,11 +29,10 @@ import androidx.compose.ui.unit.dp
 import ua.olex.tv.R
 
 /**
- * Every icon in the app, as a Material Symbols Rounded codepoint. res/font/material_symbols.ttf is
- * the official variable font subset to exactly these (docs/design/symbols.py reads this list), with
- * its FILL and wght axes, so icons fill in and thicken smoothly as Google's own apps do.
+ * The family kit's Material Symbols Outlined subset supports FILL and wght.
  */
 enum class Glyph(val codepoint: Int) {
+    MOVIE(0xE404), TV(0xE63B), PAUSE(0xE034), REPLAY_10(0xE059), FORWARD_10(0xE056), CAST(0xE307),
     PLAY(0xE037), SHUFFLE(0xE043),
     QUEUE(0xE03D), MORE(0xE5D4), SEARCH(0xEF7A), CLOSE(0xE5CD), COLLAPSE(0xE5CF), BACK(0xE5C4), NOTE(0xE405),
     ALBUM(0xE019), PERSON(0xF0D3), FOLDER(0xE2C7), FAVOURITE(0xE87E), PLAYLIST_ADD(0xE03B), PLAYLIST(0xE05F),

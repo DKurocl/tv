@@ -68,11 +68,23 @@ class LibraryModel(app:Application):AndroidViewModel(app) {
     private val ctx=app as TVApp
     val state=MutableStateFlow(Shelf())
     private var scan:Job?=null
+    private val catalogIO=Dispatchers.IO.limitedParallelism(1)
     fun reload(rescan:Boolean) {
         scan?.cancel()
         scan=viewModelScope.launch {
-            val cached=withContext(Dispatchers.IO){ctx.db.all()}
+            val version=ctx.db.historyVersion.value
+            val cached=withContext(catalogIO){ctx.db.all()}
             state.value=Shelf(cached,rescan && cached.sources.isNotEmpty(),if(rescan)emptyList() else state.value.issues,true)
+            // The player's final checkpoint can land after the library has already returned to the foreground.
+            launch {
+                ctx.db.historyVersion.collect { revision ->
+                    if(revision!=version){
+                        val marks=withContext(catalogIO){ctx.db.history()}
+                        val shelf=state.value
+                        state.value=shelf.copy(library=shelf.library.copy(marks=marks))
+                    }
+                }
+            }
             if(!rescan)return@launch
             val issues=mutableListOf<String>()
             for(s in cached.sources) {
@@ -88,7 +100,11 @@ class LibraryModel(app:Application):AndroidViewModel(app) {
                 } catch(e:CancellationException){throw e}
                 catch(e:Exception){issues+="${s.label}: ${e.localizedMessage ?: "Source unavailable"}"}
             }
-            state.value=Shelf(withContext(Dispatchers.IO){ctx.db.all()},false,issues,true)
+            val refreshed=withContext(catalogIO){
+                ContinueWidget.refresh(ctx)
+                ctx.db.all()
+            }
+            state.value=Shelf(refreshed,false,issues,true)
         }
     }
     fun pauseScanning(){scan?.cancel()}
@@ -131,12 +147,17 @@ class LibraryModel(app:Application):AndroidViewModel(app) {
             reload(false)
         }
     }
+    fun setSaved(e:Entry,saved:Boolean) { viewModelScope.launch {
+        withContext(catalogIO){ctx.db.setSaved(e.titleId,saved)}
+        val shelf=state.value
+        val ids=shelf.library.watchlist
+        state.value=shelf.copy(library=shelf.library.copy(watchlist=if(saved) ids+e.titleId else ids-e.titleId))
+    } }
     fun toggle(e:Entry) { viewModelScope.launch {
         withContext(Dispatchers.IO) {
             val p=ctx.db.mark(e.id)
             ctx.db.save(e.id,0,p?.duration ?: 0,p?.watched!=true)
             ContinueWidget.refresh(ctx)
         }
-        reload(false)
     } }
 }

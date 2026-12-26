@@ -34,7 +34,7 @@ class ContinueWidget:AppWidgetProvider() {
             val title=(context.applicationContext as TVApp).db.resume()
             val views=RemoteViews(context.packageName,R.layout.continue_widget)
             views.setInt(R.id.continue_icon,"setColorFilter",context.getColor(R.color.widget_fg))
-            views.setTextViewText(R.id.continue_title,title?.title ?: "Open library")
+            views.setTextViewText(R.id.continue_title,title?.let { listOf(it.caption,it.title).filter(String::isNotEmpty).joinToString(" · ") } ?: "Open library")
             views.setOnClickPendingIntent(R.id.continue_root,openTV(context,title!=null))
             manager.updateAppWidget(ids,views)
         }
@@ -48,13 +48,14 @@ class ContinueTile:TileService() {
         val ticket=++revision
         val app=application as TVApp
         worker.execute {
-            val resume=app.db.resume()!=null
+            val entry=app.db.resume()
+            val resume=entry!=null
             mainExecutor.execute {
                 if(ticket==revision){
                     available=resume
                     qsTile?.apply {
                         state=if(resume)Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                        subtitle=if(resume) "Resume video" else "Open library"
+                        subtitle=entry?.let{it.caption.ifEmpty{it.title}} ?: "Open library"
                         updateTile()
                     }
                 }

@@ -10,6 +10,32 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[37])
 class CatalogTest {
+    @Test fun upgradePreservesHistoryAndWatchlistSurvivesRescan() {
+        val app=RuntimeEnvironment.getApplication()
+        app.deleteDatabase("tv.db")
+        val src=Source("test","Shows",Section.Shows)
+        val first=Names.parse("one",src,"Show S01E01.mkv")
+        val second=Names.parse("two",src,"Show S01E02.mkv")
+        Catalog(app).use { db->
+            db.save(src)
+            db.replace(src,listOf(first))
+            db.save(first.id,100,100,true)
+            db.writableDatabase.execSQL("DROP TABLE watchlist")
+            db.writableDatabase.version=2
+        }
+        Catalog(app).use { db->
+            assertTrue(db.mark(first.id)!!.watched)
+            db.setSaved(first.titleId,true)
+            db.replace(src,listOf(first,second))
+        }
+        Catalog(app).use { db->
+            assertEquals(second,db.resume())
+            assertEquals(setOf(second.titleId),db.all().watchlist)
+            db.setSaved(second.titleId,false)
+            assertTrue(db.all().watchlist.isEmpty())
+            assertTrue(db.mark(first.id)!!.watched)
+        }
+    }
     @Test fun progressAndLanguagesSurviveReopenAndRefresh() {
         val app=RuntimeEnvironment.getApplication()
         app.deleteDatabase("tv.db")

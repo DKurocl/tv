@@ -15,6 +15,8 @@ import org.robolectric.annotation.GraphicsMode
 import ua.olex.tv.ui.AppTheme
 import ua.olex.tv.ui.LocalPowerSave
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import java.io.File
 
 @OptIn(ExperimentalTestApi::class)
@@ -33,6 +35,59 @@ class GalleryTest {
 
     @Test @Config(qualifiers="+notnight") fun light()=render("light")
     @Test @Config(qualifiers="+night") fun dark()=render("dark")
+    @Test @Config(qualifiers="+notnight") fun largeLight()=watching("light-200")
+    @Test @Config(qualifiers="+night") fun largeDark()=watching("dark-200")
+
+    @Test fun foregroundLibraryObservesLatePlaybackCheckpoint(){
+        val app=RuntimeEnvironment.getApplication() as TVApp
+        val src=Source("test","Shows",Section.Shows)
+        val first=Names.parse("first",src,"Show S01E01.mkv")
+        val second=Names.parse("second",src,"Show S01E02.mkv")
+        app.db.save(src)
+        app.db.replace(src,listOf(first,second))
+        val vm=LibraryModel(app)
+        try {
+            compose.setContent{AppTheme{CompositionLocalProvider(LocalPowerSave provides true){LibraryScreen(vm){}}}}
+            compose.runOnIdle{vm.reload(false)}
+            compose.waitUntil(5000){compose.onAllNodesWithText("2 episodes").fetchSemanticsNodes().isNotEmpty()}
+            app.db.save(first.id,100,100,true)
+            compose.waitUntil(5000){compose.onAllNodesWithText("Up next · S01 · E02").fetchSemanticsNodes().isNotEmpty()}
+            compose.runOnIdle{check(vm.state.value.library.resume.single()==second)}
+        } finally {compose.runOnIdle{vm.pauseScanning()}}
+    }
+
+    private fun watching(mode:String) {
+        val vm=LibraryModel(RuntimeEnvironment.getApplication())
+        val src=Source("gallery","Videos",null)
+        val entries=listOf("Show S01E01.mkv","Show S01E02.mkv","Moonlight (2016).mkv")
+            .mapIndexed{i,name->Names.parse("content://gallery/$i",src,name)}
+        val marks=mapOf(entries[0].id to Bookmark(100,100,true,20), entries[2].id to Bookmark(10,100,false,10))
+        vm.state.value=Shelf(Library(entries,listOf(src),marks),busy=false,initialized=true)
+        var played:Entry?=null
+        compose.setContent{
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f),LocalPowerSave provides true){
+                AppTheme{LibraryScreen(vm){played=it}}
+            }
+        }
+        frame(mode,"02-home")
+        compose.onNodeWithText("Up next · S01 · E02").performClick()
+        compose.runOnIdle { check(played==entries[1]) }
+        compose.onNodeWithContentDescription("Add Moonlight to watchlist").performScrollTo().performClick()
+        compose.waitUntil(5000){compose.onAllNodesWithContentDescription("Remove Moonlight from watchlist").fetchSemanticsNodes().isNotEmpty()}
+        compose.runOnIdle{check(entries[2].id in vm.state.value.library.watchlist)}
+        compose.onNodeWithText("Watchlist").performClick()
+        compose.onNodeWithText("Moonlight").assertIsDisplayed()
+        compose.onNodeWithText("Show").assertDoesNotExist()
+        frame(mode,"29-watchlist")
+        compose.onNodeWithText("Moonlight").performClick()
+        frame(mode,"27-movie-details")
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Remove Moonlight from watchlist").performClick()
+        compose.waitUntil(5000){compose.onAllNodesWithText("Star a title to watch later").fetchSemanticsNodes().isNotEmpty()}
+        compose.runOnIdle{check(vm.state.value.library.watchlist.isEmpty())}
+        compose.onNodeWithText("Star a title to watch later").assertIsDisplayed()
+        frame(mode,"30-empty-watchlist")
+    }
 
     private fun render(mode:String) {
         val vm=LibraryModel(RuntimeEnvironment.getApplication())
@@ -62,6 +117,23 @@ class GalleryTest {
         compose.onNode(hasText("Planet Earth") and hasText("3 episodes")).assertIsDisplayed()
         compose.onNodeWithText("Movies").assertDoesNotExist()
         frame(mode,"02-home")
+        compose.runOnIdle{
+            vm.state.value=Shelf(Library(entries,listOf(local,remote),
+                mapOf(entries[1].id to Bookmark(2400000,2400000,true,30),entries[0].id to Bookmark(60,120,false,20)),
+                setOf(entries[1].titleId)),false)
+        }
+        compose.onNodeWithText("Up next · S01 · E02").assertIsDisplayed()
+        frame(mode,"04-next")
+        compose.onNodeWithText("Watchlist").performClick()
+        compose.onNodeWithText("Planet Earth").assertIsDisplayed()
+        compose.onNodeWithText("Moonlight").assertDoesNotExist()
+        frame(mode,"29-watchlist")
+        compose.onNodeWithText("Planet Earth").performClick()
+        compose.onNodeWithText("Play next").assertIsDisplayed()
+        frame(mode,"06-play-next")
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("All").performClick()
+        compose.runOnIdle{vm.state.value=Shelf(Library(entries,listOf(local,remote),marks),false)}
         compose.onNode(hasText("Moonlight") and hasClickAction()).performClick()
         compose.onNodeWithText("Play movie").assertIsDisplayed()
         frame(mode,"27-movie-details")

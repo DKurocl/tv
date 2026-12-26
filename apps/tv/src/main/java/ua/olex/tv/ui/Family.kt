@@ -3,7 +3,9 @@
 package ua.olex.tv.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -28,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.ripple
@@ -112,11 +115,26 @@ internal data class RowPlace(val first: Boolean, val last: Boolean) {
 
 internal const val ROW_GAP_DP = 2
 
+/** Text-only filter from the family kit. */
+@Composable
+internal fun FamilyChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val still = LocalPowerSave.current
+    val haptics = rememberHaptics()
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val spec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
+    val corner by animateDpAsState(when { pressed && selected -> 8.dp; pressed -> 12.dp; selected -> 14.dp; else -> 20.dp }, if (still) snap() else spec, label = "Chip corner")
+    val paper by animateColorAsState(if (selected) cs.primary else cs.surfaceContainerHighest, if (still) snap() else MaterialTheme.motionScheme.fastEffectsSpec(), label = "Chip surface")
+    val ink by animateColorAsState(if (selected) cs.onPrimary else cs.onSurfaceVariant, if (still) snap() else MaterialTheme.motionScheme.fastEffectsSpec(), label = "Chip ink")
+    Surface(selected = selected, onClick = { if (!selected) { haptics.tick(); onClick() } }, shape = RoundedCornerShape(corner), color = paper, contentColor = ink,
+        interactionSource = interaction, modifier = Modifier.minimumInteractiveComponentSize()) {
+        Text(label, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+    }
+}
+
 /**
- * One row of a settings group, as Android 17 draws it: the group's outer corners round (28 dp), the
- * joins tight (4 dp) with a 2 dp gap; a press rounds the row's own corners a little toward a pill,
- * on the same spring as the rest of the app, so the finger sees which row it holds. Text only:
- * [leading] is for entries that open a section ([AccentDisc]).
+ * Grouped rows keep their geometry during a press. Only the ripple changes.
  */
 @Composable
 internal fun FamilyRow(
@@ -131,14 +149,10 @@ internal fun FamilyRow(
     val cs = MaterialTheme.colorScheme
     val enter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val exit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-    val pressed by interaction.collectIsPressedAsState()
-    val still = LocalPowerSave.current
-    val spec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
-    val outer = 28.dp
+    val outer = 20.dp
     val inner = 4.dp
-    val lift = if (pressed && !still) 10.dp else 0.dp
-    val top by animateDpAsState(if (place.first) outer else inner + lift, spec, label = "Row top corners")
-    val bottom by animateDpAsState(if (place.last) outer else inner + lift, spec, label = "Row bottom corners")
+    val top = if (place.first) outer else inner
+    val bottom = if (place.last) outer else inner
     val shape = RoundedCornerShape(top, top, bottom, bottom)
     val semantics = Modifier.semantics {
         when {
@@ -160,9 +174,7 @@ internal fun FamilyRow(
             trailing?.invoke()
         }
     }
-    // Music's pages sit on the plain surface (Earbuds and VPN on surfaceContainer), so its rows
-    // take one step more tone to keep the same contrast against the page.
-    val container = if (androidx.compose.foundation.isSystemInDarkTheme()) cs.surfaceContainerHigh else cs.surfaceBright
+    val container = if (androidx.compose.foundation.isSystemInDarkTheme()) cs.surfaceContainerHighest else cs.surfaceBright
     val row=modifier.fillMaxWidth().then(semantics)
     when {
         onClick!=null && onLongClick!=null -> Surface(shape=shape,color=container,modifier=row){
@@ -206,7 +218,7 @@ internal fun ChoicePage(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     FilledTonalIconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes(),
                         modifier = Modifier.size(48.dp).semantics { contentDescription = "Back" }) { Symbol(Glyph.BACK) }
-                    Text(title, style = MaterialTheme.typography.headlineSmall)
+                    Text(title, style = MaterialTheme.typography.titleLarge)
                 }
                 Column(if (glyphs == null) Modifier.selectableGroup() else Modifier, verticalArrangement = Arrangement.spacedBy(ROW_GAP_DP.dp)) {
                     options.forEachIndexed { i, label ->
