@@ -7,6 +7,7 @@ import androidx.core.database.sqlite.transaction
 import android.database.sqlite.SQLiteOpenHelper
 import java.text.Normalizer
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -85,6 +86,8 @@ fun next(current:Entry,items:List<Entry>,marks:Map<String,Bookmark> = emptyMap()
 }
 class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,4) {
     internal val historyVersion=MutableStateFlow(0L)
+    private val changes=AtomicLong()
+    internal val catalogVersion get()=changes.get()
     init { setWriteAheadLoggingEnabled(true) }
     override fun onCreate(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE source(id TEXT PRIMARY KEY,label TEXT NOT NULL,section TEXT)")
@@ -124,6 +127,7 @@ class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,4) {
     fun setSaved(titleId:String,saved:Boolean) {
         if(saved)writableDatabase.execSQL("INSERT OR IGNORE INTO watchlist VALUES(?)",arrayOf(titleId))
         else writableDatabase.delete("watchlist","titleId=?",arrayOf(titleId))
+        changes.incrementAndGet()
     }
     private fun createSubtitles(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE subtitle(video TEXT,uri TEXT,name TEXT,mime TEXT,language TEXT,forced INTEGER,PRIMARY KEY(video,uri))")
@@ -177,8 +181,15 @@ class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,4) {
         historyVersion.update { it+1 }
     }
     fun save(series:String,p:Languages)=writableDatabase.execSQL("INSERT OR REPLACE INTO language VALUES(?,?,?,?)",arrayOf<Any?>(series,p.audio,p.text,if(p.off) 1 else 0))
-    fun save(s:Source)=writableDatabase.execSQL("INSERT OR REPLACE INTO source VALUES(?,?,?)",arrayOf(s.id,s.label,s.section?.name))
-    fun save(e:Entry)=writableDatabase.execSQL("INSERT OR REPLACE INTO item VALUES(?,?,?,?,?,?,?,?,?,?)",
+    fun save(s:Source){
+        writableDatabase.execSQL("INSERT OR REPLACE INTO source VALUES(?,?,?)",arrayOf(s.id,s.label,s.section?.name))
+        changes.incrementAndGet()
+    }
+    fun save(e:Entry){
+        writeEntry(e)
+        changes.incrementAndGet()
+    }
+    private fun writeEntry(e:Entry)=writableDatabase.execSQL("INSERT OR REPLACE INTO item VALUES(?,?,?,?,?,?,?,?,?,?)",
         arrayOf<Any?>(e.id,e.source,e.path,e.title,e.section.name,e.year,e.season,e.episode,e.last,e.titleId))
     fun replace(s:Source,items:List<Entry>?){
         replaceIndex(s,items?.let(::IndexSnapshot))
@@ -191,7 +202,7 @@ class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,4) {
             delete("item","source=?",arrayOf(s.id))
             if(index==null)delete("source","id=?",arrayOf(s.id))
             else{
-                index.entries.forEach(::save)
+                index.entries.forEach(::writeEntry)
                 index.captions.forEach{(video,files)->
                     files.forEach{f->
                         execSQL("INSERT INTO subtitle VALUES(?,?,?,?,?,?)",arrayOf<Any?>(video,f.uri,f.name,f.mime,f.language,if(f.forced)1 else 0))
@@ -199,6 +210,7 @@ class Catalog(ctx:Context):SQLiteOpenHelper(ctx,"tv.db",null,4) {
                 }
             }
         }
+        changes.incrementAndGet()
     }
 }
 class TVApp:android.app.Application() { val db by lazy { Catalog(this) } }

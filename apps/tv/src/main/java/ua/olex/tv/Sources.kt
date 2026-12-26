@@ -69,19 +69,35 @@ class LibraryModel(app:Application):AndroidViewModel(app) {
     val state=MutableStateFlow(Shelf())
     private var scan:Job?=null
     private val catalogIO=Dispatchers.IO.limitedParallelism(1)
+    private var loadedCatalog=-1L
+    private var loadedHistory=-1L
+
+    private suspend fun snapshot():Library {
+        val version=ctx.db.catalogVersion
+        val history=ctx.db.historyVersion.value
+        val existing=state.value.library
+        val result=when{
+            version!=loadedCatalog->withContext(catalogIO){ctx.db.all()}
+            history!=loadedHistory->existing.copy(marks=withContext(catalogIO){ctx.db.history()})
+            else->existing
+        }
+        loadedCatalog=version
+        loadedHistory=history
+        return result
+    }
     fun reload(rescan:Boolean,onlySource:String?=null) {
         scan?.cancel()
         scan=viewModelScope.launch {
-            val version=ctx.db.historyVersion.value
-            val cached=withContext(catalogIO){ctx.db.all()}
+            val cached=snapshot()
             state.value=Shelf(cached,rescan && cached.sources.isNotEmpty(),if(rescan)emptyList() else state.value.issues,true)
             // The player's final checkpoint can land after the library has already returned to the foreground.
             launch {
                 ctx.db.historyVersion.collect { revision ->
-                    if(revision!=version){
+                    if(revision!=loadedHistory){
                         val marks=withContext(catalogIO){ctx.db.history()}
                         val shelf=state.value
                         state.value=shelf.copy(library=shelf.library.copy(marks=marks))
+                        loadedHistory=revision
                     }
                 }
             }
@@ -101,11 +117,8 @@ class LibraryModel(app:Application):AndroidViewModel(app) {
                 } catch(e:CancellationException){throw e}
                 catch(e:Exception){issues+="${s.label}: ${e.localizedMessage ?: "Source unavailable"}"}
             }
-            val refreshed=withContext(catalogIO){
-                ContinueWidget.refresh(ctx)
-                ctx.db.all()
-            }
-            state.value=Shelf(refreshed,false,issues,true)
+            withContext(catalogIO){ContinueWidget.refresh(ctx)}
+            state.value=Shelf(snapshot(),false,issues,true)
         }
     }
     fun pauseScanning(){scan?.cancel()}
