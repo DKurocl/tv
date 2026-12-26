@@ -22,10 +22,8 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Modifier
 import androidx.compose.material3.*
@@ -44,7 +42,7 @@ import com.google.android.gms.cast.framework.CastContext
 import io.github.peerless2012.ass.media.kt.withAssSupport
 import io.github.peerless2012.ass.media.widget.AssSubtitleView
 import kotlinx.coroutines.*
-import ua.olex.tv.ui.*
+import ua.olex.family.*
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -75,10 +73,11 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
     private var remote by mutableStateOf(false)
     private var attached by mutableStateOf(false)
     private var title by mutableStateOf("")
+    private var mediaId by mutableStateOf<String?>(null)
     private var revision by mutableIntStateOf(0)
     private var groups by mutableStateOf(Tracks.EMPTY)
-    private var chapters by mutableStateOf(emptyList<Marker>())
-    private var incomingMetadata:Metadata?=null
+    private var incomingMetadata by mutableStateOf<Metadata?>(null)
+    private val chapters by derivedStateOf { markers(groups,incomingMetadata) }
     private var nextUp by mutableIntStateOf(0)
     private var upcoming by mutableStateOf<Entry?>(null)
     private var countdown:Job?=null
@@ -105,15 +104,16 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
     }
     private val listener=object:Player.Listener {
         override fun onMediaItemTransition(item:MediaItem?,reason:Int){
-            incomingMetadata=null;chapters=emptyList();status=null
+            incomingMetadata=null;status=null
+            mediaId=item?.mediaId
         }
         override fun onMetadata(metadata:Metadata){
             if((0 until metadata.length()).any{metadata[it] is Chapter}) {
-                incomingMetadata=metadata;chapters=markers(groups,metadata)
+                incomingMetadata=metadata
             }
         }
         override fun onEvents(p:Player,events:Player.Events){
-            if(events.contains(Player.EVENT_TRACKS_CHANGED)){groups=p.currentTracks;chapters=markers(groups,incomingMetadata)}
+            if(events.contains(Player.EVENT_TRACKS_CHANGED)){groups=p.currentTracks}
             title=p.mediaMetadata.title?.toString().orEmpty()
             actuallyPlaying=p.isPlaying
             remote=p.deviceInfo.playbackType==DeviceInfo.PLAYBACK_TYPE_REMOTE
@@ -172,7 +172,7 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
         volumeControlStream=AudioManager.STREAM_MUSIC
         phone=PlayerView(this).apply{useController=false}
         panel=ComposeView(this).apply{
-            setContent { AppTheme(cinema=true) { PowerAware {
+            setContent { FamilyTheme(dark=true) { PowerAware {
                 val skip=LocalPowerSave.current || pip
                 val s=player?.let{service}
                 LaunchedEffect(s,skip,attached,s?.picture){
@@ -180,12 +180,18 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
                 }
                 BackHandler(locked){locked=false;reveal()}
                 val motion=MaterialTheme.motionScheme
-                AnimatedVisibility(
-                    visible=show,
-                    enter=fadeIn(if(skip)snap() else motion.defaultEffectsSpec()),
-                    exit=fadeOut(if(skip)snap() else motion.fastEffectsSpec()),
-                ){Controls()}
+                if(!pip && skip && show)Controls()
+                if(!skip){
+                    val opacity=animateFloatAsState(if(show)1f else 0f,
+                        if(show)motion.defaultEffectsSpec() else motion.fastEffectsSpec(),label="Playback controls")
+                    val fading by remember { derivedStateOf { opacity.value>0f } }
+                    if(show || fading)Box(Modifier.fillMaxSize().graphicsLayer { alpha=opacity.value }){Controls()}
+                }
                 if(!pip)hint?.let{GestureHint(it)}
+                if(preferences.skipIntros && s!=null){
+                    val id=mediaId
+                    if(id!=null)key(id){IntroControl(s,id)}
+                }
             } } }
         }
         setContentView(FrameLayout(this).apply{addView(phone);addView(panel)})
@@ -218,7 +224,8 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
     private fun observe(p:Player){
         player?.removeListener(listener)
         player=p;p.addListener(listener)
-        groups=p.currentTracks;chapters=markers(groups,incomingMetadata)
+        p.currentMediaItem?.let{mediaId=it.mediaId}
+        groups=p.currentTracks
         title=p.mediaMetadata.title?.toString().orEmpty();actuallyPlaying=p.isPlaying
         remote=p.deviceInfo.playbackType==DeviceInfo.PLAYBACK_TYPE_REMOTE
         revision++
@@ -432,6 +439,36 @@ class PlayerActivity:ComponentActivity(),DisplayManager.DisplayListener {
             true
         }
     }
+    @Composable private fun IntroControl(s:Playback,id:String){
+        var handled by remember{mutableStateOf(false)}
+        val messages=remember{Messages()}
+        val p=s.local
+        val chapter=remember(chapters){introChapter(chapters)}
+        val active=actuallyPlaying && !remote && p.isCurrentMediaItemSeekable
+        DisposableEffect(p,chapter,active,handled){
+            fun skip(){
+                if(chapter==null || handled || p!==s.local || p.currentMediaItem?.mediaId!=id || !p.isPlaying)return
+                if(p.currentPosition !in chapter.start until chapter.end || chapter.end>=p.duration)return
+                handled=true
+                p.seekTo(chapter.end)
+                if(!pip && !locked)messages.show("Intro skipped","Replay"){
+                    val current=player
+                    if(current?.currentMediaItem?.mediaId==id)current.seekTo(chapter.start)
+                }
+            }
+            // Schedule on the media clock. Seeking back after a skip must allow the opening to play.
+            val message=if(active && !handled && chapter!=null && chapter.end<p.duration){
+                if(p.currentPosition>=chapter.start){
+                    skip()
+                    null
+                }else p.createMessage{_,_->skip()}.setLooper(p.applicationLooper).setPosition(chapter.start).send()
+            }else null
+            onDispose{message?.cancel()}
+        }
+        if(!pip && !locked && menu==null)Box(Modifier.fillMaxSize().safeDrawingPadding()){
+            MessageHost(messages,Modifier.align(androidx.compose.ui.Alignment.BottomCenter),above=if(show)116.dp else 12.dp)
+        }
+    }
     @Composable private fun Controls(){
         val p=player
         val s=service
@@ -499,6 +536,15 @@ internal data class Marker(val start:Long,val end:Long,val name:String){
         else->null
     }
 }
+private val introName=Regex("""(?i)(?:opening(?: theme| credits)?|intro|op)\s*\d*""")
+internal fun introChapter(chapters:List<Marker>):Marker? {
+    val index=chapters.indexOfFirst{introName.matches(it.name.trim())}
+    val intro=chapters.getOrNull(index) ?: return null
+    val next=chapters.getOrNull(index+1)?.start
+    val end=intro.end.takeIf{it>intro.start} ?: next ?: return null
+    if(next!=null && end>next)return null
+    return intro.copy(end=end)
+}
 internal fun markers(t:Tracks,extra:Metadata?):List<Marker> =
     (t.groups.flatMap{g->(0 until g.length).mapNotNull{g.getTrackFormat(it).metadata}}+listOfNotNull(extra))
         .flatMap{m->(0 until m.length()).mapNotNull{m[it] as? Chapter}}
@@ -519,7 +565,7 @@ internal fun markers(t:Tracks,extra:Metadata?):List<Marker> =
     chapters.getOrNull(i)?.let{c->
         val end=c.end.takeIf{it>c.start} ?: chapters.getOrNull(i+1)?.start ?: duration
         val label=c.skip
-        if(label!=null && end>elapsed)TextButton(onClick={p.seekTo(end);touch()}){Text(label)}
+        if(label!=null && end>elapsed)FamilyButton(label,{p.seekTo(end);touch()})
     }
     val preview=drag
     val id=p.currentMediaItem?.mediaId

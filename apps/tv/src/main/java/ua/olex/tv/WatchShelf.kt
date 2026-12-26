@@ -15,7 +15,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import ua.olex.tv.ui.*
+import ua.olex.family.*
 
 internal enum class ViewFilter { All, Watchlist, Unfinished }
 
@@ -50,11 +50,7 @@ internal fun Library.browse(mode:ViewFilter,query:String?):List<List<Entry>> {
         Spacer(Modifier.height(24.dp))
         Text("Add your videos",style=MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(20.dp))
-        Button(onClick=open,modifier=Modifier.heightIn(min=56.dp)){
-            Symbol(Glyph.PLAY,filled=true)
-            Spacer(Modifier.width(8.dp))
-            Text("Open video",style=MaterialTheme.typography.titleMedium)
-        }
+        FamilyButton("Open video",open,kind=ButtonKind.PRIMARY,glyph=Glyph.PLAY_ARROW)
         Spacer(Modifier.height(32.dp))
         FamilyRow(RowPlace(true,false),"Add folder","Keep movies and shows together.",
             leading={AccentDisc(Glyph.FOLDER,Accent.STORAGE)},onClick=folder)
@@ -69,7 +65,7 @@ internal fun Library.browse(mode:ViewFilter,query:String?):List<List<Entry>> {
     val (glyph,paper,ink)=when(entry.section){
         Section.Movies->Triple(Glyph.MOVIE,colors.secondaryContainer,colors.onSecondaryContainer)
         Section.Shows->Triple(Glyph.TV,colors.primaryContainer,colors.onPrimaryContainer)
-        Section.Anime->Triple(Glyph.HAPPY,colors.tertiaryContainer,colors.onTertiaryContainer)
+        Section.Anime->Triple(Glyph.SENTIMENT_SATISFIED_ALT,colors.tertiaryContainer,colors.onTertiaryContainer)
     }
     Box(Modifier.size(60.dp,52.dp).clip(RoundedCornerShape(16.dp)).background(paper),
         contentAlignment=Alignment.Center){
@@ -108,7 +104,7 @@ internal fun Library.browse(mode:ViewFilter,query:String?):List<List<Entry>> {
                 }
             }
             Box(Modifier.size(64.dp).background(colors.primary,if(progress==null)CircleShape else RoundedCornerShape(22.dp)),contentAlignment=Alignment.Center){
-                Symbol(Glyph.PLAY,Modifier.semantics { contentDescription=if(progress==null)"Play" else "Resume" },
+                Symbol(Glyph.PLAY_ARROW,Modifier.semantics { contentDescription=if(progress==null)"Play" else "Resume" },
                     size=32.dp,color=colors.onPrimary,filled=true)
             }
         }

@@ -39,7 +39,7 @@ internal fun Format.isHdr()=ColorInfo.isTransferHdr(colorInfo) || sampleMimeType
 internal fun pictureLimit(format:Format?,limited:Boolean,casting:Boolean,external:Boolean):String?=when{
     casting->"Picture is controlled by the Cast receiver."
     external->"External displays use the original picture."
-    limited->"Original while Battery Saver is on or the phone is warm."
+    limited->"Original while Save power, Battery Saver or heat protection is active."
     format==null->"Waiting for video information."
     format.drmInitData!=null->"Protected video uses direct playback."
     format.isHdr()->"HDR stays in its original color space."

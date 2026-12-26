@@ -21,7 +21,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import ua.olex.tv.ui.AppTheme
+import ua.olex.family.FamilyTheme
 import java.io.File
 
 @OptIn(ExperimentalTestApi::class)
@@ -55,7 +55,7 @@ class PlayerGalleryTest {
         val page = mutableStateOf(fixtures.first())
         var selected = -1
         compose.setContent {
-            AppTheme(cinema=true) {
+            FamilyTheme(dark=true) {
                 val fixture = page.value
                 PlayerChoices(fixture.title, fixture.options, fixture.selected, {}) { selected = it }
             }
@@ -89,7 +89,7 @@ class PlayerGalleryTest {
         val page=mutableStateOf("")
         val limit=mutableStateOf<String?>(null)
         compose.setContent{
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,scale)){ AppTheme(cinema=true){
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,scale)){ FamilyTheme(dark=true){
                 val scope=rememberCoroutineScope()
                 val timer=remember{SleepTimer(scope){}}
                 Box(Modifier.fillMaxSize().background(Color.Black)){

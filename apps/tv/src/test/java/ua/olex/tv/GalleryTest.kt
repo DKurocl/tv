@@ -15,8 +15,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import ua.olex.tv.ui.AppTheme
-import ua.olex.tv.ui.LocalPowerSave
+import ua.olex.family.FamilyTheme
+import ua.olex.family.LocalPowerSave
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -49,12 +49,26 @@ class GalleryTest {
         app.db.replace(src,listOf(first,second))
         val vm=LibraryModel(app)
         try {
-            compose.setContent{AppTheme{CompositionLocalProvider(LocalPowerSave provides true){LibraryScreen(vm){}}}}
+            compose.setContent{FamilyTheme{CompositionLocalProvider(LocalPowerSave provides true){LibraryScreen(vm){}}}}
             compose.runOnIdle{vm.reload(false)}
             compose.waitUntil(5000){compose.onAllNodesWithText("2 episodes").fetchSemanticsNodes().isNotEmpty()}
+            val initial=vm.state.value.library
             app.db.save(first.id,100,100,true)
             compose.waitUntil(5000){compose.onAllNodesWithText("Up next · S01 · E02").fetchSemanticsNodes().isNotEmpty()}
             compose.runOnIdle{check(vm.state.value.library.resume.single()==second)}
+            compose.runOnIdle{vm.pauseScanning()}
+            app.db.save(second.id,20,100,false)
+            compose.runOnIdle{vm.reload(false)}
+            compose.waitUntil(5000){compose.onAllNodesWithText("S01 · E02 · 1 min left").fetchSemanticsNodes().isNotEmpty()}
+            compose.runOnIdle{
+                check(vm.state.value.library.marks[second.id]?.resume==20L)
+                check(vm.state.value.library.items===initial.items)
+                vm.pauseScanning()
+            }
+            app.db.save(Names.parse("third",src,"Show S01E03.mkv"))
+            compose.runOnIdle{vm.reload(false)}
+            compose.waitUntil(5000){compose.onAllNodesWithText("3 episodes · 1 watched").fetchSemanticsNodes().isNotEmpty()}
+            compose.runOnIdle{check(vm.state.value.library.items.size==3)}
         } finally {compose.runOnIdle{vm.pauseScanning()}}
     }
 
@@ -67,8 +81,8 @@ class GalleryTest {
         vm.state.value=Shelf(Library(entries,listOf(src),marks),busy=false,initialized=true)
         var played:Entry?=null
         compose.setContent{
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f),LocalPowerSave provides true){
-                AppTheme{LibraryScreen(vm){played=it}}
+            FamilyTheme{
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f),LocalPowerSave provides true){LibraryScreen(vm){played=it}}
             }
         }
         frame(mode,"02-home")
@@ -96,7 +110,7 @@ class GalleryTest {
         vm.state.value=Shelf(busy=false)
         var opened:String?=null
         compose.setContent{
-            AppTheme { CompositionLocalProvider(LocalPowerSave provides true){LibraryScreen(vm){opened=it.title}} }
+            FamilyTheme { CompositionLocalProvider(LocalPowerSave provides true){LibraryScreen(vm){opened=it.title}} }
         }
         compose.onNodeWithText("Add your videos").assertIsDisplayed()
         frame(mode,"01-empty")
@@ -187,6 +201,14 @@ class GalleryTest {
         compose.onNodeWithText("Playback").performClick()
         compose.onNodeWithText("Play next episode").assertIsDisplayed()
         frame(mode,"20-playback-settings")
+        compose.onNodeWithText("Save power").performClick()
+        compose.onNodeWithText("Skip intros").performScrollTo().performClick()
+        compose.runOnIdle {
+            val settings=PlaybackSettings(compose.activity)
+            check(settings.economy && settings.skipIntros)
+        }
+        frame(mode,"37-power")
+        compose.onNodeWithText("Save power").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.runOnIdle{vm.state.value=Shelf(busy=true)}

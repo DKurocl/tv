@@ -16,35 +16,29 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import ua.olex.tv.ui.*
+import ua.olex.family.*
 
 class MainActivity:ComponentActivity() {
     private val model by viewModels<LibraryModel>()
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        installSplash(this)
+        val reveal=RevealState(1f)
+        SplashHandoff.install(this,reveal)
         setContent {
             val shelf by model.state.collectAsStateWithLifecycle()
             ReportDrawnWhen { shelf.initialized }
-            AppTheme { PowerAware { LibraryScreen(model,::openDocument,::play) } }
+            FamilyTheme { PowerAware { Box(Modifier.splashReveal(reveal)){LibraryScreen(model,::openDocument,::play)} } }
         }
         if(savedInstanceState==null) handle(intent)
     }
@@ -80,28 +74,13 @@ class MainActivity:ComponentActivity() {
     FilledTonalIconButton(onClick=run,enabled=enabled,shapes=IconButtonDefaults.shapes(),
         modifier=Modifier.size(48.dp).semantics { contentDescription=label }) { Symbol(glyph) }
 }
-@Composable internal fun AppHeader(title:String,back:(()->Unit)?=null,actions:@Composable RowScope.()->Unit={}) {
-    Row(Modifier.fillMaxWidth().padding(top=8.dp,bottom=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
-        if(back!=null)RoundAction("Back",Glyph.BACK,run=back)
-        if(LocalPowerSave.current)
-            Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
-        else{
-            val motion=MaterialTheme.motionScheme
-            AnimatedContent(title,Modifier.weight(1f),label="Page title",
-                transitionSpec={fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())}) {
-                Text(it,style=MaterialTheme.typography.titleLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
-            }
-        }
-        actions()
-    }
-}
+private enum class Page { Settings, Playback, Posters, Network, Folder, Details, Status }
+
 @Composable internal fun LibraryScreen(vm:LibraryModel,openDocument:(Uri)->Unit={},play:(Entry)->Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
-    var settings by rememberSaveable { mutableStateOf(false) }
-    var playback by rememberSaveable { mutableStateOf(false) }
-    var artwork by rememberSaveable { mutableStateOf(false) }
-    var network by rememberSaveable { mutableStateOf(false) }
-    var folder by rememberSaveable { mutableStateOf(false) }
+    val library=state.library
+    var current by rememberSaveable{mutableStateOf<Page?>(null)}
+    var fromSettings by rememberSaveable{mutableStateOf(false)}
     var folderSection by rememberSaveable { mutableStateOf<String?>(null) }
     var selection by rememberSaveable { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
@@ -111,89 +90,108 @@ class MainActivity:ComponentActivity() {
     LaunchedEffect(mode,filter){browseState.scrollToItem(0)}
     var keyboard by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf<Source?>(null) }
-    var mark by remember { mutableStateOf<Entry?>(null) }
+    var marked by rememberSaveable { mutableStateOf<String?>(null) }
     val filePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->uri?.let(openDocument)}
     fun openVideo()=filePicker.launch(arrayOf("video/*"))
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
         if(it!=null)vm.add(it,folderSection?.let(Section::valueOf))
     }
-    fun back() {
-        when {
-            folder -> folder=false
-            selection!=null -> selection=null
-            settings -> settings=false
-            filter!=null -> filter=null
-            else -> mode=ViewFilter.All
-        }
+    fun parent(page:Page?):Page?=when(page){
+        Page.Playback,Page.Posters->Page.Settings
+        Page.Network,Page.Folder->if(fromSettings)Page.Settings else null
+        Page.Status->Page.Details
+        else->null
     }
-    BackHandler(mark!=null || folder || selection!=null || settings || filter!=null || mode!=ViewFilter.All){if(mark!=null)mark=null else back()}
-    if(playback){PlaybackSettingsPage{playback=false};return}
-    if(artwork){ArtworkKeys{artwork=false};return}
-    if(network){SourceSettings({network=false}){server,label,section->vm.add(server,label,section);network=false};return}
-    if(folder) {
-        ChoicePage("Folder contents",listOf("Automatic")+Section.entries.map(Section::name),-1,{folder=false},closeOnPick=true) {
-            folderSection=Section.entries.getOrNull(it-1)?.name
-            picker.launch(null)
-        }
-        return
+    fun back(){current=parent(current)}
+    fun add(page:Page){fromSettings=current==Page.Settings;current=page}
+    BackHandler(current==null && (filter!=null || mode!=ViewFilter.All)){
+        if(filter!=null)filter=null else mode=ViewFilter.All
     }
     remove?.let { source ->
-        AlertDialog(onDismissRequest={remove=null},title={Text("Remove ${source.label}?")},text={Text("Files and watch history are kept.")},
-            confirmButton={TextButton({vm.remove(source);remove=null}){Text("Remove")}},
-            dismissButton={TextButton({remove=null}){Text("Cancel")}})
+        FamilyDialog("Remove ${source.label}?",{remove=null},
+            confirmButton={FamilyButton("Remove",{vm.remove(source);remove=null},kind=ButtonKind.TEXT)},
+            dismissButton={FamilyButton("Cancel",{remove=null},kind=ButtonKind.TEXT)}){
+            Text("Files and watch history are kept.")
+        }
     }
-    mark?.let { entry ->
-        val watched=state.library.marks[entry.id]?.watched==true
-        // An episode names itself: Season 2 has an Episode 1 too.
-        ChoicePage(if(entry.episode!=null) "${entry.title}, ${entry.caption}" else entry.title,listOf(if(watched) "Mark unwatched" else "Mark watched"),-1,{mark=null},
-            glyphs=listOf(if(watched) Glyph.HISTORY else Glyph.CHECK)) {vm.toggle(entry)}
-        return
-    }
-    val library=state.library
     val items=library.items
-    val members=library.titles[selection].orEmpty()
+    val selected=library.titles[selection].orEmpty()
     val groups=remember(library,mode,filter){library.browse(mode,filter)}
-    LaunchedEffect(state.initialized,members.isEmpty()){
-        if(state.initialized && members.isEmpty())selection=null
+    LaunchedEffect(state.initialized,selected.isEmpty(),current){
+        if(state.initialized && selected.isEmpty() && (current==Page.Details || current==Page.Status))current=null
     }
-    val page=when{settings->"Settings";members.isNotEmpty()->members.first().title;else->"Library"}
-    val top=!settings && members.isEmpty()
-    val colors=MaterialTheme.colorScheme
-    Scaffold(containerColor=if(isSystemInDarkTheme())colors.surfaceContainerLow else colors.surfaceContainer){padding->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp)){
-            AppHeader(page,if(!top) ::back else null) {
-                if(top){
-                    if(items.isNotEmpty() || library.sources.isNotEmpty())RoundAction("Open video",Glyph.MOVIE,run=::openVideo)
-                    if(library.sources.isNotEmpty())RoundAction("Refresh sources",Glyph.REFRESH,!state.busy){vm.reload(true)}
-                    RoundAction("Settings",Glyph.SETTINGS){settings=true;selection=null}
+    PageHost(current,::parent,{if(it==null)0 else if(parent(it)==null)1 else 2},::back){shown->
+        when(shown){
+            Page.Playback->{PlaybackSettingsPage(::back);return@PageHost}
+            Page.Posters->{ArtworkKeys(::back);return@PageHost}
+            Page.Network->{
+                SourceSettings(::back){server,label,section->vm.add(server,label,section);back()}
+                return@PageHost
+            }
+            Page.Folder->{
+                ChoicePage("Folder contents",listOf("Automatic")+Section.entries.map(Section::name),-1,::back){
+                    folderSection=Section.entries.getOrNull(it-1)?.name
+                    back()
+                    picker.launch(null)
                 }
-                else if(!settings)members.firstOrNull()?.let { entry ->
+                return@PageHost
+            }
+            Page.Status->{
+                val entry=selected.firstOrNull{it.id==marked}
+                if(entry==null){LaunchedEffect(shown){if(current==shown)back()};return@PageHost}
+                val watched=library.marks[entry.id]?.watched==true
+                PageScaffold(if(entry.episode!=null)"${entry.title}, ${entry.caption}" else entry.title,::back){
+                    FamilyRow(RowPlace.Alone,if(watched)"Mark unwatched" else "Mark watched",null,
+                        leading={Symbol(if(watched)Glyph.RESTORE else Glyph.CHECK)},onClick={vm.toggle(entry);back()})
+                }
+                return@PageHost
+            }
+            else->Unit
+        }
+        val settings=shown==Page.Settings
+        val top=shown==null
+        val members=if(shown==Page.Details)selected else emptyList()
+        val page=if(settings)"Settings" else members.firstOrNull()?.title ?: "Library"
+        val colors=MaterialTheme.colorScheme
+        val showOpen=top && filter==null && (items.isNotEmpty() || library.sources.isNotEmpty())
+        val fab=rememberFabState()
+        val messages=remember{Messages()}
+        PageScaffold(page,if(top)null else ::back,scroll=false,
+            onRefresh=if(top && library.sources.isNotEmpty())({if(!state.busy)vm.reload(true)}) else null,
+            busy=state.busy,
+            floatingActionButton={if(showOpen)FamilyFab("Open video",Glyph.MOVIE,fab,::openVideo)},
+            actions={
+                if(top)HeaderAction(Glyph.SETTINGS,"Settings",{current=Page.Settings})
+                else members.firstOrNull()?.let { entry ->
                     WatchlistAction(entry,entry.titleId in library.watchlist){vm.setSaved(entry,it)}
                 }
-            }
+            }){
             if(top && items.isNotEmpty())DirectorySearch("Search library",filter.orEmpty(),filter!=null,{filter=it},
-                onOpen={filter="";keyboard=true},onClose={filter=null},Modifier.padding(bottom=6.dp),
+                onOpen={filter="";keyboard=true},onClose={filter=null},
                 requestKeyboard=keyboard,onKeyboardRequested={keyboard=false})
             if(top && items.isNotEmpty()){
-                Row(Modifier.fillMaxWidth().horizontalScroll(chipState).padding(bottom=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    ViewFilter.entries.forEach { choice -> FamilyChip(choice.name,choice==mode){mode=choice} }
+                Row(Modifier.fillMaxWidth().horizontalScroll(chipState),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    ViewFilter.entries.forEach { choice -> FamilyChip(choice.name,choice==mode,{mode=choice}) }
                 }
             }
-            key(page,settings,selection){
-                LazyColumn(Modifier.fillMaxSize().imePadding().semantics { contentDescription="Library contents" },
-                    state=if(top)browseState else rememberLazyListState(),contentPadding=PaddingValues(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
-                    if(state.busy)item{ LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical=10.dp)) }
+            val load=if(state.busy && !state.initialized)Load.Loading else Load.Ready(library,state.busy)
+            LoadHost(load,messages,Modifier.fillMaxSize().imePadding(),
+                skeleton={LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical=10.dp))},empty={}){
+                LazyColumn(Modifier.fillMaxSize().then(if(showOpen)Modifier.fabScroll(fab) else Modifier)
+                    .semantics { contentDescription="Library contents" },
+                    state=if(top)browseState else rememberLazyListState(),
+                    contentPadding=PaddingValues(bottom=if(showOpen)108.dp else 24.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
                     items(state.issues){Text(it,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(vertical=6.dp))}
                     when {
                         settings->{
-                            item{FamilyRow(RowPlace.Alone,"Playback",null,leading={AccentDisc(Glyph.PLAY,Accent.DISPLAY)},onClick={playback=true})}
+                            item{FamilyRow(RowPlace.Alone,"Playback",null,leading={AccentDisc(Glyph.PLAY_ARROW,Accent.DISPLAY)},onClick={current=Page.Playback})}
                             item{GroupTitle("Library sources")}
                             itemsIndexed(state.library.sources,key={_,s->s.id}){i,s->
                                 FamilyRow(RowPlace(i==0,false),s.label,s.section?.name ?: "Automatic",onClick={remove=s})
                             }
-                            item{FamilyRow(RowPlace(state.library.sources.isEmpty(),true),"Add folder",null,leading={AccentDisc(Glyph.FOLDER,Accent.STORAGE)},onClick={folder=true})}
-                            item{FamilyRow(RowPlace.Alone,"Add network source","SMB, WebDAV or Jellyfin",leading={AccentDisc(Glyph.WIFI,Accent.CONNECTION)},onClick={network=true})}
-                            item{FamilyRow(RowPlace.Alone,"Posters and descriptions",null,leading={AccentDisc(Glyph.PHOTO,Accent.APPS)},onClick={artwork=true})}
+                            item{FamilyRow(RowPlace(state.library.sources.isEmpty(),true),"Add folder",null,leading={AccentDisc(Glyph.FOLDER,Accent.STORAGE)},onClick={add(Page.Folder)})}
+                            item{FamilyRow(RowPlace.Alone,"Add network source","SMB, WebDAV or Jellyfin",leading={AccentDisc(Glyph.WIFI,Accent.CONNECTION)},onClick={add(Page.Network)})}
+                            item{FamilyRow(RowPlace.Alone,"Posters and descriptions",null,leading={AccentDisc(Glyph.IMAGE,Accent.APPS)},onClick={current=Page.Posters})}
                             item{FamilyRow(RowPlace.Alone,"Refresh library",null,leading={AccentDisc(Glyph.REFRESH,Accent.BATTERY)},enabled=!state.busy,onClick={vm.reload(true)})}
                         }
                         members.isNotEmpty()->{
@@ -212,7 +210,7 @@ class MainActivity:ComponentActivity() {
                                 val watched=markAtStart?.watched==true
                                 FamilyRow(RowPlace.Alone,if(watched)"Mark unwatched" else "Mark watched",null,
                                     modifier=Modifier.padding(top=10.dp),
-                                    leading={Symbol(if(watched)Glyph.HISTORY else Glyph.CHECK)},onClick={vm.toggle(start)})
+                                    leading={Symbol(if(watched)Glyph.RESTORE else Glyph.CHECK)},onClick={vm.toggle(start)})
                             }
                             item{ArtworkDetails(members.first())}
                             if(members.size>1)members.groupBy(Entry::season).forEach{(season,entries)->
@@ -231,10 +229,10 @@ class MainActivity:ComponentActivity() {
                                         else->e.year?.toString()
                                     }
                                     FamilyRow(RowPlace(i==0,i==entries.lastIndex),title,summary,
-                                        leading={Symbol(if(bookmark?.watched==true)Glyph.CHECK else Glyph.PLAY,filled=e==target,
+                                        leading={Symbol(if(bookmark?.watched==true)Glyph.CHECK else Glyph.PLAY_ARROW,filled=e==target,
                                             color=if(e==target)colors.primary else colors.onSurfaceVariant)},
-                                        trailing={IconButton(onClick={mark=e},modifier=Modifier.semantics{contentDescription="Watch status, ${e.caption.ifBlank{e.title}}"}){Symbol(Glyph.MORE)}},
-                                        longClickLabel="Watch status",onLongClick={mark=e},onClick={play(e)})
+                                        trailing={IconButton(onClick={marked=e.id;current=Page.Status},modifier=Modifier.semantics{contentDescription="Watch status, ${e.caption.ifBlank{e.title}}"}){Symbol(Glyph.MORE_VERT)}},
+                                        onLongClick={marked=e.id;current=Page.Status},onClick={play(e)})
                                 }
                             }
                         }
@@ -248,15 +246,15 @@ class MainActivity:ComponentActivity() {
                                 val e=g.first()
                                 FamilyRow(RowPlace(i==0,i==groups.lastIndex),e.title,titleLine(g,library.marks),
                                     leading={Cover(e)},trailing={WatchlistAction(e,e.titleId in library.watchlist){vm.setSaved(e,it)}},
-                                    onClick={selection=e.titleId})
+                                    onClick={selection=e.titleId;current=Page.Details})
                             }
                             if(groups.isEmpty() && !state.busy)item {
                                 if(!filter.isNullOrBlank())Text("No matching titles.",Modifier.padding(16.dp))
                                 else if(items.isNotEmpty() && mode!=ViewFilter.All)
                                     FamilyRow(RowPlace.Alone,if(mode==ViewFilter.Watchlist)"Star a title to watch later" else "All caught up",
                                         "Show all titles",leading={Symbol(if(mode==ViewFilter.Watchlist)Glyph.STAR else Glyph.CHECK)},onClick={mode=ViewFilter.All})
-                                else if(library.sources.isNotEmpty())FamilyRow(RowPlace.Alone,"No videos found","Check your sources in Settings.",onClick={settings=true})
-                                else EmptyShelf(::openVideo,{folder=true},{network=true})
+                                else if(library.sources.isNotEmpty())FamilyRow(RowPlace.Alone,"No videos found","Check your sources in Settings.",onClick={current=Page.Settings})
+                                else EmptyShelf(::openVideo,{add(Page.Folder)},{add(Page.Network)})
                             }
                         }
                     }

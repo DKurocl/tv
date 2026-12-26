@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.ExoPlayer
-import ua.olex.tv.ui.*
+import ua.olex.family.*
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -52,9 +52,9 @@ internal fun Format.trackLabel(index:Int):String {
         Surface(modifier=Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(10.dp)
             .widthIn(max=if(large)460.dp else 356.dp).fillMaxSize(),
             color=MaterialTheme.colorScheme.surfaceContainerLow,shape=RoundedCornerShape(28.dp)){
-            Column(Modifier.padding(horizontal=14.dp)){
-                AppHeader(title,close)
-                body()
+            Column(Modifier.padding(top=6.dp)){
+                FamilyTopBar(title,close)
+                Column(Modifier.padding(horizontal=14.dp,vertical=6.dp),content=body)
             }
         }
     }
@@ -117,9 +117,7 @@ internal fun Format.trackLabel(index:Int):String {
                     Modifier.padding(horizontal=8.dp,vertical=4.dp),style=MaterialTheme.typography.bodyMedium)
                 if(!mode.direct){
                     Row(Modifier.padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        FilledTonalButton(onClick={original=!original}){
-                            Text(if(original)"After" else "Before")
-                        }
+                        FamilyButton(if(original)"After" else "Before",{original=!original})
                         Text("Strength",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
                         RollingNumber("$amount%",MaterialTheme.typography.labelLarge)
                     }
@@ -152,7 +150,7 @@ internal fun playbackInfo(local:ExoPlayer,decoder:String?,rate:Float,look:Look,l
         if(rate>0)add("Display" to "${decimal(rate)} Hz"+if(fitsCadence(rate,fps))" · Matches video" else "")
         counters?.let {add("Frames" to "${it.renderedOutputBufferCount} rendered · ${it.droppedBufferCount} dropped")}
         local.audioFormat?.let{add("Audio" to listOfNotNull(it.trackLabel(0),it.sampleMimeType?.substringAfter('/')).joinToString(" · "))}
-        if(limited)add("Power" to "Battery Saver or thermal limits active")
+        if(limited)add("Power" to "Power saving or heat protection active")
     }
 }
 

@@ -19,7 +19,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import ua.olex.tv.ui.LocalPowerSave
+import ua.olex.family.LocalPowerSave
 import java.io.File
 import java.security.MessageDigest
 

@@ -3,11 +3,8 @@ package ua.olex.tv
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.text.Html
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -23,7 +20,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import ua.olex.tv.ui.*
+import ua.olex.family.*
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -125,35 +122,31 @@ private object Artwork {
     val ctx=LocalContext.current.applicationContext
     val scope=rememberCoroutineScope()
     var note by remember{mutableStateOf<String?>(null)}
-    BackHandler(onBack=close)
-    Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.surfaceContainer){
-        Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal=16.dp)){
-            AppHeader("Posters and descriptions",close)
-            ArtworkProvider.entries.forEach{provider->key(provider){
-                var token by remember{mutableStateOf("")}
-                // The field never shows a stored token, so say whether there is one; null until read.
-                var saved by remember{mutableStateOf<Boolean?>(null)}
-                LaunchedEffect(provider){saved=withContext(Dispatchers.IO){Secrets(ctx).has(provider.secret)}}
-                GroupTitle(provider.name)
-                OutlinedTextField(token,{token=it},Modifier.fillMaxWidth(),label={Text("Access token")},visualTransformation=PasswordVisualTransformation(),singleLine=true,
-                    supportingText=saved?.let{{Text(if(it) "Saved. A new token replaces it." else "Not saved")}})
-                Row{
-                    TextButton(onClick={
-                        val value=token.trim()
-                        scope.launch{
-                            try{withContext(Dispatchers.IO){Secrets(ctx).write(provider.secret,value)};token="";saved=true;note="${provider.name} token saved."}
-                            catch(e:CancellationException){throw e}
-                            catch(_:Exception){note="Could not save the token."}
-                        }
-                    },enabled=token.isNotBlank()){Text("Save")}
-                    TextButton(onClick={
-                        scope.launch{withContext(Dispatchers.IO){Secrets(ctx).clear(provider.secret)};token="";saved=false;note="${provider.name} token removed."}
-                    },enabled=saved==true){Text("Remove token")}
-                }
-            }}
-            note?.let{Text(it,Modifier.padding(vertical=8.dp))}
-            Text("This product uses the TMDB API but is not endorsed or certified by TMDB.",style=MaterialTheme.typography.bodySmall)
-        }
+    PageScaffold("Posters and descriptions",close,Modifier.imePadding()){
+        ArtworkProvider.entries.forEach{provider->key(provider){
+            var token by remember{mutableStateOf("")}
+            // The field never shows a stored token, so say whether there is one; null until read.
+            var saved by remember{mutableStateOf<Boolean?>(null)}
+            LaunchedEffect(provider){saved=withContext(Dispatchers.IO){Secrets(ctx).has(provider.secret)}}
+            GroupTitle(provider.name)
+            OutlinedTextField(token,{token=it},Modifier.fillMaxWidth(),label={Text("Access token")},visualTransformation=PasswordVisualTransformation(),singleLine=true,
+                supportingText=saved?.let{{Text(if(it) "Saved. A new token replaces it." else "Not saved")}})
+            Row{
+                FamilyButton("Save",{
+                    val value=token.trim()
+                    scope.launch{
+                        try{withContext(Dispatchers.IO){Secrets(ctx).write(provider.secret,value)};token="";saved=true;note="${provider.name} token saved."}
+                        catch(e:CancellationException){throw e}
+                        catch(_:Exception){note="Could not save the token."}
+                    }
+                },kind=ButtonKind.TEXT,enabled=token.isNotBlank())
+                FamilyButton("Remove token",{
+                    scope.launch{withContext(Dispatchers.IO){Secrets(ctx).clear(provider.secret)};token="";saved=false;note="${provider.name} token removed."}
+                },kind=ButtonKind.TEXT,enabled=saved==true)
+            }
+        }}
+        note?.let{Text(it,Modifier.padding(vertical=8.dp))}
+        Text("This product uses the TMDB API but is not endorsed or certified by TMDB.",style=MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -188,11 +181,9 @@ private object Artwork {
                 poster?.let{Image(it.asImageBitmap(),null,Modifier.size(86.dp,128.dp),contentScale=ContentScale.Crop)}
                 if(saved.description.isNotBlank())Text(saved.description,style=MaterialTheme.typography.bodyMedium)
             }
-            TextButton(onClick={note=null;action="remove"},enabled=action==null){Text("Remove details")}
+            FamilyButton("Remove details",{note=null;action="remove"},kind=ButtonKind.TEXT,enabled=action==null)
         }else{
-            TextButton(onClick={note=null;action="search"},enabled=action==null){
-                Text(if(action==null) "Find poster and description" else "Loading details")
-            }
+            FamilyButton("Find poster and description",{note=null;action="search"},kind=ButtonKind.TEXT,busy=action!=null)
             options?.forEachIndexed{i,match->
                 FamilyRow(RowPlace(i==0,i==options!!.lastIndex),match.name,match.year?.toString(),enabled=action==null,
                     onClick={selected=match;action="save"})

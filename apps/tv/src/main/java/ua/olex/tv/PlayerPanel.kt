@@ -8,8 +8,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
@@ -25,8 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
-import ua.olex.tv.ui.Glyph
-import ua.olex.tv.ui.Symbol
+import ua.olex.family.*
 
 internal data class PlayerPanelState(
     val title:String,
@@ -74,15 +71,11 @@ internal data class PlayerPanelState(
     timeline:@Composable ColumnScope.()->Unit,
 ){
     val colors=MaterialTheme.colorScheme
-    val haptics=LocalHapticFeedback.current
+    val haptics=rememberHaptics()
     val compact=LocalDensity.current.fontScale>1.35f
     if(state.locked && state.status==null && state.nextUp==0){
         Box(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp),contentAlignment=Alignment.CenterEnd){
-            FilledTonalButton(onClick={openPage("Unlock")}) {
-                Symbol(Glyph.UNLOCK)
-                Spacer(Modifier.width(8.dp))
-                Text("Unlock")
-            }
+            FamilyButton("Unlock",{openPage("Unlock")},glyph=Glyph.LOCK_OPEN)
         }
         return
     }
@@ -91,7 +84,7 @@ internal data class PlayerPanelState(
     Box(Modifier.fillMaxSize().background(shade).safeDrawingPadding().padding(horizontal=20.dp,vertical=12.dp)){
         Row(Modifier.align(Alignment.TopCenter).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp),
             verticalAlignment=Alignment.CenterVertically){
-            RoundAction("Back",Glyph.BACK,run=back)
+            RoundAction("Back",Glyph.ARROW_BACK,run=back)
             Column(Modifier.weight(1f)){
                 Text(state.title,style=MaterialTheme.typography.titleLarge,color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis)
                 if(state.format.isNotEmpty() && !compact)
@@ -106,16 +99,12 @@ internal data class PlayerPanelState(
                                 if(state.zoom)Glyph.ZOOM_OUT else Glyph.ZOOM_IN){openPage("Zoom")}
                         }
                         if(!state.ended){
-                            if(state.sleep==null)ToolIcon("Sleep timer",Glyph.SLEEP){openPage("Sleep timer")}
-                            else FilledTonalButton(onClick={openPage("Sleep timer")},modifier=Modifier.semantics { contentDescription="Sleep timer" }){
-                                Symbol(Glyph.SLEEP,filled=true)
-                                Spacer(Modifier.width(8.dp))
-                                Text(state.sleep)
-                            }
+                            if(state.sleep==null)ToolIcon("Sleep timer",Glyph.BEDTIME){openPage("Sleep timer")}
+                            else FamilyButton(state.sleep,{openPage("Sleep timer")},
+                                Modifier.semantics{contentDescription="Sleep timer"},glyph=Glyph.BEDTIME)
                         }
-                        if(state.remote || state.external)TextButton(onClick=cast){
-                            Text(if(state.remote)"Playing on TV" else "External display")
-                        } else ToolIcon("Cast",Glyph.CAST,cast)
+                        if(state.remote || state.external)FamilyButton(if(state.remote)"Playing on TV" else "External display",cast,kind=ButtonKind.TEXT)
+                        else ToolIcon("Cast",Glyph.CAST,cast)
                         ToolIcon("Playback info",Glyph.INFO){openPage("Playback info")}
                     }
                 }
@@ -125,25 +114,25 @@ internal data class PlayerPanelState(
             state.status!=null->Surface(Modifier.align(Alignment.Center).semantics{liveRegion=LiveRegionMode.Polite},shape=MaterialTheme.shapes.large,color=colors.surfaceContainerHighest){
                 Column(Modifier.widthIn(max=340.dp).padding(16.dp)) {
                     Text(state.status,style=MaterialTheme.typography.bodyLarge)
-                    TextButton(onClick=dismiss){Text("Dismiss")}
+                    FamilyButton("Dismiss",dismiss,kind=ButtonKind.TEXT)
                 }
             }
             state.nextUp>0->Surface(Modifier.align(Alignment.Center),shape=MaterialTheme.shapes.large,color=colors.surfaceContainer){
                 Row(Modifier.padding(start=20.dp,end=8.dp,top=6.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically,
                     horizontalArrangement=Arrangement.spacedBy(12.dp)){
                     Text("${state.episode} in ${state.nextUp}s",style=MaterialTheme.typography.titleMedium)
-                    TextButton(onClick=cancelNext){Text("Cancel")}
-                    FilledTonalButton(onClick=playNext){Text("Play now")}
+                    FamilyButton("Cancel",cancelNext,kind=ButtonKind.TEXT)
+                    FamilyButton("Play now",playNext)
                 }
             }
             state.loading->CircularProgressIndicator(Modifier.align(Alignment.Center).semantics{contentDescription="Loading video"})
             state.ready->Row(Modifier.align(Alignment.Center).offset(y=(-17).dp),horizontalArrangement=Arrangement.spacedBy(24.dp),verticalAlignment=Alignment.CenterVertically){
                 RoundAction("Back 10 seconds",Glyph.REPLAY_10,state.seekable){seek(-10000)}
-                FilledIconButton(onClick={haptics.performHapticFeedback(HapticFeedbackType.ContextClick);toggle()},
+                FilledIconButton(onClick={if(state.playing)haptics.pause() else haptics.play();toggle()},
                     shapes=IconButtonDefaults.shapes(),modifier=Modifier.size(76.dp).semantics{
                     contentDescription=if(state.playing)"Pause" else "Play"
                 }) {
-                    Symbol(if(state.playing)Glyph.PAUSE else Glyph.PLAY,size=38.dp,filled=true)
+                    Symbol(if(state.playing)Glyph.PAUSE else Glyph.PLAY_ARROW,size=38.dp,filled=true)
                 }
                 RoundAction("Forward 10 seconds",Glyph.FORWARD_10,state.seekable){seek(10000)}
             }
@@ -155,23 +144,17 @@ internal data class PlayerPanelState(
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=6.dp,vertical=3.dp),
                         verticalAlignment=Alignment.CenterVertically){
                         if(!state.remote && !state.external){
-                            FilledTonalButton(onClick={openPage("Picture")},modifier=Modifier.heightIn(min=48.dp)){
-                                Symbol(Glyph.PALETTE,filled=state.look!=Look.Original)
-                                Spacer(Modifier.width(8.dp))
-                                Text(if(state.look==Look.Original)"Picture" else state.look.name)
-                            }
+                            FamilyButton(if(state.look==Look.Original)"Picture" else state.look.name,
+                                {openPage("Picture")},glyph=if(compact)null else Glyph.PALETTE)
                         }
                         @Composable fun tool(label:String,glyph:Glyph,text:String=label){
-                            TextButton(onClick={openPage(label)}){
-                                if(!compact){Symbol(glyph,size=20.dp);Spacer(Modifier.width(6.dp))}
-                                Text(text)
-                            }
+                            FamilyButton(text,{openPage(label)},kind=ButtonKind.TEXT,glyph=if(compact)null else glyph)
                         }
-                        tool("Audio",Glyph.AUDIO)
+                        tool("Audio",Glyph.VOLUME_UP)
                         tool("Subtitles",Glyph.SUBTITLES)
                         tool("Speed",Glyph.SPEED,if(state.speed==1f) "Speed" else "${state.speed}x")
-                        if(state.hasChapters)tool("Chapters",Glyph.CHAPTERS)
-                        if(!state.remote && !state.external)TextButton(onClick=pip,enabled=state.playing){Text("Picture in picture")}
+                        if(state.hasChapters)tool("Chapters",Glyph.VIEW_LIST)
+                        if(!state.remote && !state.external)FamilyButton("Picture in picture",pip,kind=ButtonKind.TEXT,enabled=state.playing)
                     }
                 }
             }
